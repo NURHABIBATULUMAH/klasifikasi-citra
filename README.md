@@ -29,7 +29,7 @@ klasifikasi-citra/
 ## 🐳 Arsitektur Deployment Docker
 
 1. **Single Port Container (`5000`) -> Host Port `8084`:**
-   - Seluruh layanan dashboard HTML/CSS/JS serta REST API (`/api/status`, `/api/samples`, `/api/classify`) berjalan melalui satu port HTTP terpadu (`8005:5000`).
+   - Seluruh layanan dashboard HTML/CSS/JS serta REST API (`/api/status`, `/api/samples`, `/api/classify`) berjalan melalui satu port HTTP terpadu (`8084:5000`).
 2. **Base Image Minimal (`python:3.12-slim`):**
    - Menggunakan `opencv-python-headless` beserta dependensi sistem ringan (`libgl1`, `libglib2.0-0`, `curl`).
 3. **Multi-Mode Input Gambar:**
