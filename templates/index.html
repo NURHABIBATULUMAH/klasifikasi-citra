@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Klasifikasi Citra Sepatu Pada Laboratorium (Flask + SVM Docker)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #DDE4E7;
+            --panel-color: #EEF2F3;
+            --card-color: #FFFFFF;
+            --line-color: #C5CFD3;
+            --ink-color: #16252D;
+            --dim-color: #5E6F78;
+            --rapi-color: #0E8A72;
+            --rapi-soft: #E1F5F0;
+            --messy-color: #C8234C;
+            --messy-soft: #FDEAEF;
+            --accent-blue: #0284C7;
+            --accent-amber: #D97706;
+            --shadow-sm: 0 2px 6px rgba(22, 37, 45, 0.05);
+            --shadow-md: 0 8px 20px rgba(22, 37, 45, 0.08);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--ink-color);
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            min-height: 100vh;
+            padding: 24px 16px 48px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1220px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        /* Header */
+        .header {
+            background: linear-gradient(135deg, #0B1120 0%, #111827 55%, #0F2942 100%);
+            color: #F8FAFC;
+            border-radius: 18px;
+            padding: 22px 26px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+            box-shadow: var(--shadow-md);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .brand-icon {
+            width: 48px;
+            height: 48px;
+            background: linear-gradient(135deg, #14B8A6, #0284C7);
+            border-radius: 13px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 23px;
+            flex-shrink: 0;
+        }
+
+        .brand-title h1 {
+            font-size: 1.35rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            line-height: 1.25;
+        }
+
+        .brand-title p {
+            font-size: 0.84rem;
+            color: #CBD5E1;
+            margin-top: 3px;
+        }
+
+        .header-badges {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 6px 13px;
+            border-radius: 999px;
+            font-size: 0.77rem;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: #E2E8F0;
+        }
+
+        .badge-live {
+            background: rgba(20, 184, 166, 0.2);
+            border-color: rgba(94, 234, 212, 0.4);
+            color: #5EEAD4;
+        }
+
+        .pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: currentColor;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 0.55; transform: scale(0.9); }
+            50% { opacity: 1; transform: scale(1.25); }
+        }
+
+        /* Layout Grid */
+        .layout-grid {
+            display: grid;
+            grid-template-columns: 310px 1fr;
+            gap: 18px;
+            align-items: start;
+        }
+
+        @media (max-width: 960px) {
+            .layout-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background-color: var(--card-color);
+            border: 1px solid var(--line-color);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .card-title {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--dim-color);
+            font-weight: 800;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* Sidebar Specs */
+        .specs-list {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .spec-box {
+            background-color: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 10px;
+            padding: 9px 11px;
+        }
+
+        .spec-box span {
+            display: block;
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            color: var(--dim-color);
+            font-weight: 700;
+            margin-bottom: 2px;
+        }
+
+        .spec-box strong {
+            font-size: 0.88rem;
+            font-weight: 800;
+        }
+
+        .toggle-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 10px;
+            background: var(--panel-color);
+            border-radius: 10px;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .toggle-row input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--rapi-color);
+            cursor: pointer;
+        }
+
+        .guide-note {
+            font-size: 0.8rem;
+            color: var(--dim-color);
+            line-height: 1.5;
+            background: var(--panel-color);
+            padding: 10px 12px;
+            border-radius: 10px;
+            border-left: 3px solid var(--rapi-color);
+        }
+
+        /* Segmented Tabs */
+        .mode-tabs {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .mode-btn {
+            padding: 9px 16px;
+            border-radius: 10px;
+            border: 1px solid var(--line-color);
+            background-color: var(--panel-color);
+            color: var(--ink-color);
+            font-family: inherit;
+            font-size: 0.88rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.18s ease;
+        }
+
+        .mode-btn.active {
+            background-color: var(--rapi-color);
+            color: white;
+            border-color: var(--rapi-color);
+        }
+
+        /* Dropzone */
+        .dropzone {
+            border: 2px dashed #94A3B8;
+            border-radius: 14px;
+            padding: 26px 18px;
+            text-align: center;
+            background-color: var(--panel-color);
+            cursor: pointer;
+            transition: border-color 0.2s, background-color 0.2s;
+        }
+
+        .dropzone.dragover {
+            border-color: var(--rapi-color);
+            background-color: var(--rapi-soft);
+        }
+
+        .dropzone p {
+            font-size: 0.92rem;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+
+        .dropzone small {
+            color: var(--dim-color);
+            font-size: 0.8rem;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 10px 16px;
+            border-radius: 10px;
+            border: 1px solid transparent;
+            font-family: inherit;
+            font-size: 0.88rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.18s ease;
+        }
+
+        .btn-primary {
+            background-color: var(--rapi-color);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background-color: #0B705C;
+        }
+
+        .btn-outline {
+            background-color: white;
+            border-color: var(--line-color);
+            color: var(--ink-color);
+        }
+
+        .btn-outline:hover {
+            background-color: var(--panel-color);
+        }
+
+        .btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        /* Camera & Sample Controls */
+        .camera-box {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            align-items: flex-start;
+        }
+
+        video#cameraFeed {
+            width: 100%;
+            max-width: 480px;
+            border-radius: 12px;
+            background: #0F172A;
+            border: 1px solid var(--line-color);
+            display: none;
+        }
+
+        .sample-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+
+        select, input[type="file"] {
+            font-family: inherit;
+        }
+
+        .select-input {
+            padding: 9px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--line-color);
+            background-color: white;
+            color: var(--ink-color);
+            font-size: 0.88rem;
+            min-width: 220px;
+            flex: 1;
+        }
+
+        .sample-preview {
+            width: 84px;
+            height: 84px;
+            object-fit: cover;
+            border-radius: 10px;
+            border: 1px solid var(--line-color);
+        }
+
+        /* Results Section */
+        .hidden {
+            display: none !important;
+        }
+
+        .verdict-grid {
+            display: grid;
+            grid-template-columns: 185px 1fr;
+            gap: 16px;
+            align-items: stretch;
+        }
+
+        @media (max-width: 680px) {
+            .verdict-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .gauge-card {
+            background: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 14px;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        .verdict-banner {
+            border-radius: 14px;
+            padding: 16px 18px;
+            border: 1.5px solid transparent;
+            margin-bottom: 12px;
+        }
+
+        .verdict-banner.rapi {
+            background: var(--rapi-soft);
+            border-color: var(--rapi-color);
+        }
+
+        .verdict-banner.berantakan {
+            background: var(--messy-soft);
+            border-color: var(--messy-color);
+        }
+
+        .verdict-kicker {
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--dim-color);
+            margin-bottom: 4px;
+        }
+
+        .verdict-title {
+            font-size: 1.5rem;
+            font-weight: 800;
+            margin-bottom: 4px;
+        }
+
+        .verdict-banner.rapi .verdict-title { color: var(--rapi-color); }
+        .verdict-banner.berantakan .verdict-title { color: var(--messy-color); }
+
+        .prob-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        @media (max-width: 520px) {
+            .prob-grid { grid-template-columns: 1fr; }
+        }
+
+        .prob-card {
+            background: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
+        .prob-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+
+        .bar-track {
+            width: 100%;
+            height: 9px;
+            border-radius: 999px;
+            background: #D3DCE0;
+            overflow: hidden;
+        }
+
+        .bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+
+        .bar-rapi { background: linear-gradient(90deg, #059669, #34D399); }
+        .bar-messy { background: linear-gradient(90deg, #DC2626, #FB7185); }
+        .bar-blue { background: linear-gradient(90deg, #0284C7, #38BDF8); }
+        .bar-amber { background: linear-gradient(90deg, #D97706, #FBBF24); }
+
+        /* Result Sub-tabs */
+        .sub-tabs {
+            display: flex;
+            gap: 8px;
+            border-bottom: 1px solid var(--line-color);
+            padding-bottom: 10px;
+            flex-wrap: wrap;
+        }
+
+        .sub-tab-btn {
+            padding: 7px 13px;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--dim-color);
+            font-family: inherit;
+            font-size: 0.85rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .sub-tab-btn.active {
+            background: var(--panel-color);
+            border-color: var(--line-color);
+            color: var(--ink-color);
+        }
+
+        .vis-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 12px;
+        }
+
+        .vis-card {
+            background: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 12px;
+            padding: 8px;
+            text-align: center;
+        }
+
+        .vis-card img {
+            width: 100%;
+            border-radius: 8px;
+            display: block;
+            margin-bottom: 6px;
+        }
+
+        .vis-card span {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--dim-color);
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .kpi-card {
+            background: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 12px;
+            padding: 12px;
+        }
+
+        .kpi-label {
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            font-weight: 700;
+            color: var(--dim-color);
+            margin-bottom: 4px;
+        }
+
+        .kpi-value {
+            font-size: 1.35rem;
+            font-weight: 800;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .kpi-sub {
+            font-size: 0.76rem;
+            color: var(--dim-color);
+            margin-top: 2px;
+        }
+
+        .swatch-box {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .swatch-circle {
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            border: 2px solid rgba(0, 0, 0, 0.12);
+            flex-shrink: 0;
+        }
+
+        .tip-item {
+            background: var(--panel-color);
+            border-left: 4px solid var(--rapi-color);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 0.88rem;
+            margin-bottom: 8px;
+        }
+
+        .history-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--panel-color);
+            border: 1px solid var(--line-color);
+            border-radius: 10px;
+            font-size: 0.82rem;
+            margin-bottom: 6px;
+        }
+
+        .tag {
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 800;
+        }
+
+        .tag-rapi { background: var(--rapi-soft); color: var(--rapi-color); }
+        .tag-messy { background: var(--messy-soft); color: var(--messy-color); }
+
+        .empty-state {
+            text-align: center;
+            padding: 38px 20px;
+            border: 1.5px dashed #94A3B8;
+            border-radius: 14px;
+            background: var(--panel-color);
+            color: var(--dim-color);
+        }
+
+        .status-msg {
+            font-size: 0.85rem;
+            padding: 9px 12px;
+            border-radius: 9px;
+            font-weight: 600;
+        }
+
+        .status-loading { background: #E0F2FE; color: #0369A1; }
+        .status-error { background: var(--messy-soft); color: var(--messy-color); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <div class="brand">
+                <div class="brand-icon">👟</div>
+                <div class="brand-title">
+                    <h1>Klasifikasi Citra Sepatu Pada Laboratorium</h1>
+                    <p>Analisis Kerapian Sepatu Berbasis SVM RBF &amp; Fitur Computer Vision Multimodal</p>
+                </div>
+            </div>
+            <div class="header-badges">
+                <div class="badge">🐳 Docker: Port 5000 (Host 8005)</div>
+                <div class="badge badge-live" id="apiBadge">
+                    <div class="pulse-dot"></div>
+                    <span id="apiStatusText">Model SVM Aktif</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="layout-grid">
+            <!-- Sidebar Konfigurasi & Model -->
+            <aside class="card">
+                <div class="card-title">
+                    <span>Konfigurasi &amp; Model</span>
+                </div>
+                <div class="specs-list">
+                    <div class="spec-box">
+                        <span>Algoritma</span>
+                        <strong>SVM (RBF)</strong>
+                    </div>
+                    <div class="spec-box">
+                        <span>Normalisasi</span>
+                        <strong>StandardScaler</strong>
+                    </div>
+                    <div class="spec-box">
+                        <span>Dataset Latih</span>
+                        <strong>{{ metrics.svm.dataset_size or 320 }} Citra</strong>
+                    </div>
+                    <div class="spec-box">
+                        <span>Resolusi</span>
+                        <strong>{{ metrics.svm.input_resolution or "256x256" }}</strong>
+                    </div>
+                    <div class="spec-box">
+                        <span>Akurasi Test</span>
+                        <strong>{{ "%.2f"|format((metrics.svm.test_accuracy or 0.875) * 100) }}%</strong>
+                    </div>
+                    <div class="spec-box">
+                        <span>F1 / Fitur</span>
+                        <strong>{{ "%.2f"|format(metrics.svm.f1_score or 0.89) }} / {{ feature_count }}</strong>
+                    </div>
+                </div>
+
+                <div class="card-title" style="margin-top:4px;">
+                    <span>Opsi Visualisasi</span>
+                </div>
+                <label class="toggle-row">
+                    <span>Overlay Zona Spasial</span>
+                    <input type="checkbox" id="toggleZones" checked onchange="rerenderVisuals()">
+                </label>
+                <label class="toggle-row">
+                    <span>Tampilkan Peta Kontur</span>
+                    <input type="checkbox" id="toggleContours" checked onchange="rerenderVisuals()">
+                </label>
+                <label class="toggle-row">
+                    <span>Tampilkan ORB Keypoints</span>
+                    <input type="checkbox" id="toggleOrb" checked onchange="rerenderVisuals()">
+                </label>
+
+                <div class="guide-note">
+                    <strong>Arti Indikator Visual:</strong><br>
+                    • <b>Zona Spasial</b>: Membandingkan keramaian area atas, tengah, dan bawah.<br>
+                    • <b>Canny &amp; Kontur</b>: Mengukur banyaknya tepi dan fragmen benda terpisah.<br>
+                    • <b>ORB Keypoints</b>: Titik hijau = area atas, oranye = area bawah.
+                </div>
+            </aside>
+
+            <!-- Konten Utama -->
+            <main style="display:flex; flex-direction:column; gap:18px;">
+                <section class="card">
+                    <div class="card-title">
+                        <span>Pilih Sumber Input Gambar</span>
+                    </div>
+
+                    <div class="mode-tabs">
+                        <button class="mode-btn active" data-mode="upload" onclick="switchMode('upload')">📁 Unggah File</button>
+                        <button class="mode-btn" data-mode="camera" onclick="switchMode('camera')">📷 Kamera Browser</button>
+                        <button class="mode-btn" data-mode="sample" onclick="switchMode('sample')">🖼️ Sampel Dataset</button>
+                    </div>
+
+                    <!-- Mode Upload -->
+                    <div id="panel-upload">
+                        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+                            <p>Seret &amp; lepas foto sepatu di sini, atau klik untuk memilih file</p>
+                            <small>Format yang didukung: JPG, JPEG, PNG (maksimal 25 MB)</small>
+                            <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" class="hidden">
+                        </div>
+                    </div>
+
+                    <!-- Mode Kamera -->
+                    <div id="panel-camera" class="hidden">
+                        <div class="camera-box">
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                                <button class="btn btn-outline" id="startCamBtn" onclick="startCamera()">🎥 Aktifkan Kamera</button>
+                                <button class="btn btn-primary hidden" id="captureBtn" onclick="captureAndClassify()">📸 Ambil Foto &amp; Klasifikasi</button>
+                                <button class="btn btn-outline hidden" id="stopCamBtn" onclick="stopCamera()">⏹️ Matikan Kamera</button>
+                            </div>
+                            <video id="cameraFeed" autoplay playsinline muted></video>
+                            <canvas id="cameraCanvas" class="hidden"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Mode Sampel Dataset -->
+                    <div id="panel-sample" class="hidden">
+                        <div class="sample-row">
+                            <select id="sampleFilter" class="select-input" style="flex:0 0 160px;" onchange="filterSamples()">
+                                <option value="all">Semua Label</option>
+                                <option value="rapi">Rapi</option>
+                                <option value="berantakan">Berantakan</option>
+                            </select>
+                            <select id="sampleSelect" class="select-input" onchange="updateSamplePreview()"></select>
+                            <img id="samplePreview" class="sample-preview hidden" alt="Preview sampel">
+                            <button class="btn btn-primary" id="analyzeSampleBtn" onclick="classifySelectedSample()">🔍 Analisis Sampel</button>
+                        </div>
+                    </div>
+
+                    <div id="statusBox" class="status-msg hidden"></div>
+                </section>
+
+                <!-- Empty State -->
+                <section class="card" id="emptyCard">
+                    <div class="empty-state">
+                        <div style="font-size:2.1rem; margin-bottom:6px;">📸</div>
+                        <h3 style="margin-bottom:4px; color:var(--ink-color);">Siap Menganalisis Citra Sepatu</h3>
+                        <p style="font-size:0.9rem;">
+                            Pilih salah satu metode input di atas: unggah foto dari perangkat, ambil foto langsung melalui
+                            <b>Kamera Browser</b>, atau uji instan lewat <b>Sampel Dataset</b>.
+                        </p>
+                    </div>
+                </section>
+
+                <!-- Result Card -->
+                <section class="card hidden" id="resultCard">
+                    <div class="verdict-grid">
+                        <div class="gauge-card" id="gaugeCard"></div>
+                        <div>
+                            <div class="verdict-banner" id="verdictBanner">
+                                <div class="verdict-kicker" id="verdictKicker"></div>
+                                <div class="verdict-title" id="verdictTitle"></div>
+                                <p id="verdictDesc" style="font-size:0.9rem;"></p>
+                            </div>
+                            <div class="prob-grid">
+                                <div class="prob-card">
+                                    <div class="prob-row">
+                                        <span>🟢 Probabilitas Rapi</span>
+                                        <span id="probRapiText">0.0%</span>
+                                    </div>
+                                    <div class="bar-track"><div class="bar-fill bar-rapi" id="probRapiBar" style="width:0%;"></div></div>
+                                </div>
+                                <div class="prob-card">
+                                    <div class="prob-row">
+                                        <span>🔴 Probabilitas Berantakan</span>
+                                        <span id="probMessyText">0.0%</span>
+                                    </div>
+                                    <div class="bar-track"><div class="bar-fill bar-messy" id="probMessyBar" style="width:0%;"></div></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="sub-tabs">
+                        <button class="sub-tab-btn active" data-tab="vis" onclick="switchResultTab('vis')">🖼️ Visualisasi Computer Vision</button>
+                        <button class="sub-tab-btn" data-tab="spatial" onclick="switchResultTab('spatial')">📊 Metrik &amp; Zona Spasial</button>
+                        <button class="sub-tab-btn" data-tab="color" onclick="switchResultTab('color')">🎨 Profil Warna &amp; Tekstur</button>
+                        <button class="sub-tab-btn" data-tab="tips" onclick="switchResultTab('tips')">💡 Saran &amp; Riwayat Sesi</button>
+                    </div>
+
+                    <div id="tab-vis">
+                        <div class="vis-grid" id="visGrid"></div>
+                    </div>
+
+                    <div id="tab-spatial" class="hidden">
+                        <div class="kpi-grid" id="spatialKpis"></div>
+                        <div style="font-size:0.88rem; font-weight:700; margin-bottom:8px;">Distribusi Kerapatan Garis Tepi per Zona</div>
+                        <div id="zoneBars" style="display:flex; flex-direction:column; gap:8px;"></div>
+                    </div>
+
+                    <div id="tab-color" class="hidden">
+                        <div class="kpi-grid" id="colorKpis"></div>
+                    </div>
+
+                    <div id="tab-tips" class="hidden">
+                        <div style="font-size:0.9rem; font-weight:700; margin-bottom:8px;">💡 Saran Kerapian Berbasis Analisis Fitur</div>
+                        <div id="tipsList" style="margin-bottom:14px;"></div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <span style="font-size:0.9rem; font-weight:700;">🕘 Riwayat Analisis Sesi Ini</span>
+                            <button class="btn btn-outline" style="padding:5px 10px; font-size:0.78rem;" onclick="clearHistory()">Bersihkan Riwayat</button>
+                        </div>
+                        <div id="historyList"></div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        const ALL_SAMPLES = {{ samples | tojson }};
+        let lastResult = null;
+        let mediaStream = null;
+        const sessionHistory = [];
+
+        function escapeHtml(text) {
+            const div = document.createElement("div");
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        async function checkStatus() {
+            try {
+                const res = await fetch("/api/status");
+                const data = await res.json();
+                const badgeText = document.getElementById("apiStatusText");
+                if (data.model_loaded) {
+                    badgeText.textContent = `SVM Aktif (${data.sample_count} sampel)`;
+                } else {
+                    badgeText.textContent = "Model Tidak Ditemukan";
+                }
+            } catch (err) {
+                document.getElementById("apiStatusText").textContent = "Koneksi Terputus";
+            }
+        }
+
+        function switchMode(mode) {
+            document.querySelectorAll(".mode-btn").forEach((btn) => {
+                btn.classList.toggle("active", btn.dataset.mode === mode);
+            });
+            ["upload", "camera", "sample"].forEach((m) => {
+                document.getElementById(`panel-${m}`).classList.toggle("hidden", m !== mode);
+            });
+            if (mode !== "camera") {
+                stopCamera();
+            }
+        }
+
+        function switchResultTab(tab) {
+            document.querySelectorAll(".sub-tab-btn").forEach((btn) => {
+                btn.classList.toggle("active", btn.dataset.tab === tab);
+            });
+            ["vis", "spatial", "color", "tips"].forEach((t) => {
+                document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+            });
+        }
+
+        function setStatus(message, type) {
+            const box = document.getElementById("statusBox");
+            if (!message) {
+                box.classList.add("hidden");
+                box.textContent = "";
+                return;
+            }
+            box.textContent = message;
+            box.className = `status-msg status-${type}`;
+            box.classList.remove("hidden");
+        }
+
+        // Upload & Drag-and-drop
+        const dropzone = document.getElementById("dropzone");
+        const fileInput = document.getElementById("fileInput");
+
+        fileInput.addEventListener("change", (e) => {
+            if (e.target.files && e.target.files[0]) {
+                classifyImageFile(e.target.files[0]);
+            }
+        });
+
+        dropzone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            dropzone.classList.add("dragover");
+        });
+
+        dropzone.addEventListener("dragleave", () => {
+            dropzone.classList.remove("dragover");
+        });
+
+        dropzone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            dropzone.classList.remove("dragover");
+            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                classifyImageFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        async function classifyImageFile(file) {
+            setStatus("Mengekstrak fitur multimodal & mengklasifikasikan citra...", "loading");
+            const formData = new FormData();
+            formData.append("image", file, file.name || "capture.jpg");
+            try {
+                const res = await fetch("/api/classify", { method: "POST", body: formData });
+                const data = await res.json();
+                if (!res.ok || data.status !== "success") {
+                    throw new Error(data.message || "Gagal mengklasifikasikan gambar");
+                }
+                setStatus("", "");
+                renderResult(data);
+            } catch (err) {
+                setStatus(err.message, "error");
+            }
+        }
+
+        // Camera WebRTC
+        async function startCamera() {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+                const video = document.getElementById("cameraFeed");
+                video.srcObject = mediaStream;
+                video.style.display = "block";
+                document.getElementById("captureBtn").classList.remove("hidden");
+                document.getElementById("stopCamBtn").classList.remove("hidden");
+                document.getElementById("startCamBtn").classList.add("hidden");
+                setStatus("", "");
+            } catch (err) {
+                setStatus("Tidak dapat mengakses kamera browser: " + err.message, "error");
+            }
+        }
+
+        function stopCamera() {
+            if (mediaStream) {
+                mediaStream.getTracks().forEach((t) => t.stop());
+                mediaStream = null;
+            }
+            const video = document.getElementById("cameraFeed");
+            video.srcObject = null;
+            video.style.display = "none";
+            document.getElementById("captureBtn").classList.add("hidden");
+            document.getElementById("stopCamBtn").classList.add("hidden");
+            document.getElementById("startCamBtn").classList.remove("hidden");
+        }
+
+        function captureAndClassify() {
+            const video = document.getElementById("cameraFeed");
+            const canvas = document.getElementById("cameraCanvas");
+            if (!video.videoWidth) return;
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext("2d").drawImage(video, 0, 0);
+            canvas.toBlob((blob) => {
+                if (blob) {
+                    const file = new File([blob], "kamera-browser.jpg", { type: "image/jpeg" });
+                    classifyImageFile(file);
+                }
+            }, "image/jpeg", 0.92);
+        }
+
+        // Dataset Samples
+        function filterSamples() {
+            const filterVal = document.getElementById("sampleFilter").value;
+            const select = document.getElementById("sampleSelect");
+            const filtered = ALL_SAMPLES.filter((s) => filterVal === "all" || s.class === filterVal);
+            select.innerHTML = "";
+            filtered.forEach((s) => {
+                const opt = document.createElement("option");
+                opt.value = JSON.stringify({ class: s.class, filename: s.filename, url: s.url });
+                opt.textContent = s.label;
+                select.appendChild(opt);
+            });
+            updateSamplePreview();
+        }
+
+        function updateSamplePreview() {
+            const select = document.getElementById("sampleSelect");
+            const img = document.getElementById("samplePreview");
+            if (!select.value) {
+                img.classList.add("hidden");
+                return;
+            }
+            const item = JSON.parse(select.value);
+            img.src = item.url;
+            img.classList.remove("hidden");
+        }
+
+        async function classifySelectedSample() {
+            const select = document.getElementById("sampleSelect");
+            if (!select.value) return;
+            const item = JSON.parse(select.value);
+            setStatus("Mengekstrak fitur multimodal & mengklasifikasikan sampel...", "loading");
+            try {
+                const res = await fetch("/api/classify", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ sample_class: item.class, sample_file: item.filename }),
+                });
+                const data = await res.json();
+                if (!res.ok || data.status !== "success") {
+                    throw new Error(data.message || "Gagal memproses sampel");
+                }
+                setStatus("", "");
+                renderResult(data);
+            } catch (err) {
+                setStatus(err.message, "error");
+            }
+        }
+
+        function buildGaugeSvg(confidence, isRapi) {
+            const pct = Math.max(0, Math.min(100, confidence * 100));
+            const r = 52;
+            const c = 2 * Math.PI * r;
+            const offset = c * (1 - pct / 100);
+            const color = isRapi ? "#0E8A72" : "#C8234C";
+            const statusText = isRapi ? "RAPI" : "BERANTAKAN";
+            return `
+                <svg width="136" height="136" viewBox="0 0 136 136">
+                    <circle cx="68" cy="68" r="${r}" fill="none" stroke="#D3DCE0" stroke-width="11"/>
+                    <circle cx="68" cy="68" r="${r}" fill="none" stroke="${color}" stroke-width="11"
+                            stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+                            transform="rotate(-90 68 68)"/>
+                    <text x="68" y="65" text-anchor="middle" fill="#16252D" font-size="22" font-weight="800">${pct.toFixed(1)}%</text>
+                    <text x="68" y="84" text-anchor="middle" fill="${color}" font-size="10.5" font-weight="800">${statusText}</text>
+                </svg>
+                <div style="font-size:0.78rem; font-weight:700; color:var(--dim-color); margin-top:2px;">Confidence Score</div>
+            `;
+        }
+
+        function rerenderVisuals() {
+            if (!lastResult) return;
+            const showZones = document.getElementById("toggleZones").checked;
+            const showContours = document.getElementById("toggleContours").checked;
+            const showOrb = document.getElementById("toggleOrb").checked;
+            const v = lastResult.visuals;
+            const f = lastResult.features;
+
+            const panels = [
+                {
+                    src: showZones ? v.zones : v.original,
+                    caption: showZones ? "Foto Asli + Zona Spasial" : "Foto Asli (256x256)"
+                },
+                {
+                    src: v.edges,
+                    caption: "Peta Garis Tepi (Canny Edge)"
+                }
+            ];
+            if (showContours) {
+                panels.push({ src: v.contours, caption: `Deteksi Kontur (${f.num_contours} kontur)` });
+            }
+            if (showOrb) {
+                panels.push({ src: v.orb, caption: `ORB Keypoints (${f.num_keypoints_total} titik)` });
+            }
+
+            const grid = document.getElementById("visGrid");
+            grid.innerHTML = panels.map((p) => `
+                <div class="vis-card">
+                    <img src="${p.src}" alt="${escapeHtml(p.caption)}">
+                    <span>${escapeHtml(p.caption)}</span>
+                </div>
+            `).join("");
+        }
+
+        function renderResult(data) {
+            lastResult = data;
+            document.getElementById("emptyCard").classList.add("hidden");
+            document.getElementById("resultCard").classList.remove("hidden");
+
+            const isRapi = data.prediction === "rapi";
+            const rapiPct = (data.probabilities.rapi || 0) * 100;
+            const messyPct = (data.probabilities.berantakan || 0) * 100;
+
+            document.getElementById("gaugeCard").innerHTML = buildGaugeSvg(data.confidence, isRapi);
+
+            const banner = document.getElementById("verdictBanner");
+            banner.className = `verdict-banner ${isRapi ? "rapi" : "berantakan"}`;
+            document.getElementById("verdictKicker").textContent = `Sumber: ${data.source} • Waktu Inferensi: ${data.elapsed_ms.toFixed(1)} ms`;
+            document.getElementById("verdictTitle").textContent = `${isRapi ? "🟢" : "🔴"} Status Sepatu: ${isRapi ? "RAPI" : "BERANTAKAN"}`;
+            document.getElementById("verdictDesc").textContent = isRapi
+                ? "Penataan sepatu terdeteksi teratur dengan sebaran tepi dan clutter yang terkendali."
+                : "Terdeteksi kepadatan objek, kontur fragmen, atau sebaran clutter yang tinggi.";
+
+            document.getElementById("probRapiText").textContent = `${rapiPct.toFixed(1)}%`;
+            document.getElementById("probMessyText").textContent = `${messyPct.toFixed(1)}%`;
+            document.getElementById("probRapiBar").style.width = `${rapiPct.toFixed(1)}%`;
+            document.getElementById("probMessyBar").style.width = `${messyPct.toFixed(1)}%`;
+
+            rerenderVisuals();
+
+            const f = data.features;
+            document.getElementById("spatialKpis").innerHTML = `
+                <div class="kpi-card">
+                    <div class="kpi-label">Kerapatan Tepi Tengah</div>
+                    <div class="kpi-value">${(f.edge_density_mid * 100).toFixed(2)}%</div>
+                    <div class="kpi-sub">Piksel edge zona tengah</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Jumlah Kontur</div>
+                    <div class="kpi-value">${f.num_contours}</div>
+                    <div class="kpi-sub">Fragmen objek Canny</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">ORB Keypoints</div>
+                    <div class="kpi-value">${f.num_keypoints_total}</div>
+                    <div class="kpi-sub">${(f.kp_ratio_bottom * 100).toFixed(0)}% di area bawah</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Rasio Bawah / Atas</div>
+                    <div class="kpi-value">${f.clutter_ratio_bot_top.toFixed(2)}x</div>
+                    <div class="kpi-sub">Kepadatan bawah vs atas</div>
+                </div>
+            `;
+
+            const maxZ = Math.max(f.edge_density_top, f.edge_density_mid, f.edge_density_bot, 0.01);
+            const zones = [
+                { name: "Zona Atas", val: f.edge_density_top, cls: "bar-blue" },
+                { name: "Zona Tengah", val: f.edge_density_mid, cls: "bar-amber" },
+                { name: "Zona Bawah", val: f.edge_density_bot, cls: "bar-messy" },
+            ];
+            document.getElementById("zoneBars").innerHTML = zones.map((z) => `
+                <div class="prob-card">
+                    <div class="prob-row"><span>${z.name}</span><span>${(z.val * 100).toFixed(2)}%</span></div>
+                    <div class="bar-track"><div class="bar-fill ${z.cls}" style="width:${Math.min(100, (z.val / maxZ) * 100).toFixed(1)}%;"></div></div>
+                </div>
+            `).join("");
+
+            const r = Math.max(0, Math.min(255, Math.round(f.mean_R)));
+            const g = Math.max(0, Math.min(255, Math.round(f.mean_G)));
+            const b = Math.max(0, Math.min(255, Math.round(f.mean_B)));
+            const hex = `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+
+            document.getElementById("colorKpis").innerHTML = `
+                <div class="kpi-card swatch-box">
+                    <div class="swatch-circle" style="background:${hex};"></div>
+                    <div>
+                        <div class="kpi-label">Warna Rata-Rata</div>
+                        <div style="font-weight:800; font-size:1.05rem;">${hex}</div>
+                        <div class="kpi-sub">RGB(${r}, ${g}, ${b})</div>
+                    </div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Kecerahan &amp; Saturasi</div>
+                    <div class="kpi-value">${f.mean_lab_L.toFixed(1)} / ${f.mean_hsv_S.toFixed(1)}</div>
+                    <div class="kpi-sub">Lab Lightness (L) &amp; HSV (S)</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Tekstur GLCM &amp; LBP</div>
+                    <div class="kpi-value">${f.glcm_entropy.toFixed(2)} bit</div>
+                    <div class="kpi-sub">Kontras: ${f.glcm_contrast.toFixed(1)} • LBP Std: ${f.lbp_std.toFixed(2)}</div>
+                </div>
+            `;
+
+            document.getElementById("tipsList").innerHTML = data.recommendations
+                .map((t) => `<div class="tip-item">• ${escapeHtml(t)}</div>`)
+                .join("");
+
+            sessionHistory.unshift({
+                source: data.source,
+                label: data.prediction,
+                confidence: data.confidence,
+                contours: f.num_contours,
+                ms: data.elapsed_ms,
+            });
+            if (sessionHistory.length > 6) sessionHistory.pop();
+            renderHistory();
+        }
+
+        function renderHistory() {
+            const container = document.getElementById("historyList");
+            if (!sessionHistory.length) {
+                container.innerHTML = `<div style="font-size:0.84rem; color:var(--dim-color);">Belum ada riwayat analisis pada sesi ini.</div>`;
+                return;
+            }
+            container.innerHTML = sessionHistory.map((item) => `
+                <div class="history-row">
+                    <span><strong>${escapeHtml(item.source)}</strong></span>
+                    <span>
+                        <span class="tag ${item.label === "rapi" ? "tag-rapi" : "tag-messy"}">${item.label.toUpperCase()} (${(item.confidence * 100).toFixed(1)}%)</span>
+                        &nbsp;•&nbsp;${item.contours} kontur&nbsp;•&nbsp;${item.ms.toFixed(0)} ms
+                    </span>
+                </div>
+            `).join("");
+        }
+
+        function clearHistory() {
+            sessionHistory.length = 0;
+            renderHistory();
+        }
+
+        filterSamples();
+        checkStatus();
+    </script>
+</body>
+</html>

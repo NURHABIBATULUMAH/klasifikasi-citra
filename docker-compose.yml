@@ -1,0 +1,16 @@
+services:
+  klasifikasi-citra:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: klasifikasi-citra:latest
+    restart: unless-stopped
+    ports:
+      # Single port 5000 di dalam container, dipetakan ke port 8005 di host server
+      - "8005:5000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - FLASK_ENV=production
+      - PORT=5000
+    stdin_open: true
+    tty: true

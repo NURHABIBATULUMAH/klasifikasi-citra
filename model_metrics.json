@@ -1,0 +1,24 @@
+{
+    "svm": {
+        "model_name": "Support Vector Machine (SVM RBF)",
+        "cv_score": 0.8125,
+        "train_accuracy": 0.9766,
+        "test_accuracy": 0.875,
+        "test_accuracy_selected_25": 0.8906,
+        "precision_rapi": 0.8788,
+        "precision_berantakan": 0.9032,
+        "recall_rapi": 0.9062,
+        "recall_berantakan": 0.875,
+        "f1_score": 0.8906,
+        "overfit_gap": 0.1016,
+        "dataset_size": 320,
+        "input_resolution": "256x256"
+    },
+    "voting_ensemble": {
+        "model_name": "Voting Classifier (Soft Voting: SVM + RF + GB)",
+        "cv_score": 0.8188,
+        "train_accuracy": 0.9961,
+        "test_accuracy": 0.8906,
+        "overfit_gap": 0.1055
+    }
+}
