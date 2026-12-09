@@ -11,17 +11,22 @@ Arsitektur:
 """
 
 import base64
+import importlib.util
 import io
+import ipaddress
 import json
 import logging
 import os
+import threading
 import time
+import urllib.parse
+import urllib.request
 import warnings
 
 import cv2
 import joblib
 import numpy as np
-from flask import Flask, jsonify, render_template, request, send_from_directory
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 from PIL import Image
 from scipy.stats import skew
 from skimage.feature import graycomatrix, graycoprops, local_binary_pattern
@@ -42,6 +47,94 @@ METRICS_PATH = os.path.join(BASE_DIR, "model_metrics.json")
 SIZE = 256
 VALID_CLASSES = ("rapi", "berantakan")
 VALID_EXTENSIONS = (".jpg", ".jpeg", ".png")
+
+# --- ESP32-CAM (opsional) -------------------------------------------------------
+# Mode ini mengambil foto dari ESP32-CAM lewat backend (menghindari CORS). ESP32 hanya
+# terjangkau dari laptop yang satu Wi-Fi dengannya, jadi mode ini hanya aktif kalau app
+# dijalankan lokal. Di dalam Docker (server publik) otomatis MATI, kecuali ESP32_PROXY=1.
+ESP32_DEFAULT_URL = os.environ.get("ESP32_URL", "http://192.168.4.1")
+ESP32_PROXY = os.environ.get("ESP32_PROXY", "0" if os.path.exists("/.dockerenv") else "1") == "1"
+ESP32_MAX_BYTES = 5 * 1024 * 1024
+
+# --- YOLO Trigger Orang (opsional, untuk sensor kehadiran orang) ---------------
+YOLO_MODEL_PATH = os.environ.get("YOLO_MODEL", os.path.join(BASE_DIR, "hasil", "yolov8n.pt"))
+YOLO_PERSON_CONF = float(os.environ.get("YOLO_PERSON_CONF", "0.45"))
+YOLO_IMGSZ = int(os.environ.get("YOLO_IMGSZ", "320"))
+
+_yolo_lock = threading.Lock()
+_yolo_model = None
+_yolo_error = None
+
+
+def is_yolo_installed():
+    return importlib.util.find_spec("ultralytics") is not None
+
+
+def get_yolo_model():
+    """Muat model YOLO (lazy load + thread-safe) hanya saat mode trigger dipakai."""
+    global _yolo_model, _yolo_error
+    if _yolo_model is not None:
+        return _yolo_model
+    with _yolo_lock:
+        if _yolo_model is not None:
+            return _yolo_model
+        if _yolo_error is not None:
+            raise RuntimeError(_yolo_error)
+        try:
+            os.environ.setdefault("YOLO_OFFLINE", "True")
+            os.environ.setdefault("ULTRALYTICS_OFFLINE", "True")
+            from ultralytics import YOLO
+            os.makedirs(os.path.dirname(YOLO_MODEL_PATH), exist_ok=True)
+            model = YOLO(YOLO_MODEL_PATH)
+            # Warmup 1x frame kecil supaya request kamera pertama langsung cepat
+            dummy = np.zeros((240, 320, 3), dtype=np.uint8)
+            model.predict(dummy, classes=[0], conf=YOLO_PERSON_CONF, imgsz=YOLO_IMGSZ, verbose=False)
+            _yolo_model = model
+            logger.info("Model YOLO siap & warmed-up dari %s", YOLO_MODEL_PATH)
+            return _yolo_model
+        except Exception as exc:
+            _yolo_error = (
+                f"YOLO gagal dimuat ({exc}). Pastikan paket 'ultralytics' terpasang "
+                "dan model dapat diakses."
+            )
+            logger.error(_yolo_error)
+            raise RuntimeError(_yolo_error) from exc
+
+
+def detect_person_yolo(bgr, conf=YOLO_PERSON_CONF):
+    """Deteksi class 'person' (COCO ID 0) pada citra BGR. Mengembalikan jumlah & kotak ternormalisasi."""
+    model = get_yolo_model()
+    h, w = bgr.shape[:2]
+    with _yolo_lock:
+        results = model.predict(
+            bgr,
+            classes=[0],
+            conf=conf,
+            imgsz=YOLO_IMGSZ,
+            verbose=False,
+        )
+    boxes = []
+    max_conf = 0.0
+    if results and results[0].boxes is not None and len(results[0].boxes) > 0:
+        xyxy_list = results[0].boxes.xyxy.cpu().tolist()
+        conf_list = results[0].boxes.conf.cpu().tolist()
+        for (x1, y1, x2, y2), c in zip(xyxy_list, conf_list):
+            c_val = float(c)
+            if c_val > max_conf:
+                max_conf = c_val
+            boxes.append({
+                "x1": round(max(0.0, min(1.0, x1 / max(w, 1))), 4),
+                "y1": round(max(0.0, min(1.0, y1 / max(h, 1))), 4),
+                "x2": round(max(0.0, min(1.0, x2 / max(w, 1))), 4),
+                "y2": round(max(0.0, min(1.0, y2 / max(h, 1))), 4),
+                "conf": round(c_val, 3),
+            })
+    return {
+        "has_person": len(boxes) > 0,
+        "person_count": len(boxes),
+        "max_conf": round(max_conf, 3),
+        "boxes": boxes,
+    }
 
 
 # ------------------------------------------------------------------------------
@@ -110,7 +203,7 @@ def list_sample_images(data_dir, limit_per_class=12):
 # ------------------------------------------------------------------------------
 # 2. Ekstraksi Fitur Multimodal & Visualisasi Computer Vision
 # ------------------------------------------------------------------------------
-def extract_features_from_bgr(bgr):
+def extract_features_from_bgr(bgr, with_visuals=True):
     bgr = cv2.resize(bgr, (SIZE, SIZE))
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -180,6 +273,9 @@ def extract_features_from_bgr(bgr):
     feats["lbp_mean"] = float(lbp.mean())
     feats["lbp_std"] = float(lbp.std())
 
+    if not with_visuals:
+        return feats, None
+
     rgb_resized = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     contour_vis = (rgb_resized.astype(np.float32) * 0.55).astype(np.uint8)
     cv2.drawContours(contour_vis, contours, -1, (56, 189, 248), 1)
@@ -240,6 +336,10 @@ def predict_from_features(model, feats):
     else:
         x = np.array([list(feats.values())], dtype=np.float64)
 
+    # Kanal warna yang seragam (frame gelap/terang/polos) membuat skewness = NaN dan SVC error.
+    # Skewness kanal seragam secara matematis 0, jadi NaN/inf diganti 0 supaya tidak crash.
+    x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="X does not have valid feature names")
         pred_label = str(model.predict(x)[0])
@@ -271,7 +371,7 @@ def build_recommendations(pred_label, feats):
 # ------------------------------------------------------------------------------
 # 3. Route & Endpoint Flask (Single Port 5000)
 # ------------------------------------------------------------------------------
-@app.route("/")
+@app.route("/dashboard")
 def index():
     samples = list_sample_images(DATA_DIR)
     feature_count = len(getattr(svm_model, "feature_names_in_", [])) or 43
@@ -283,6 +383,182 @@ def index():
     )
 
 
+def _esp32_base(raw):
+    """Validasi alamat ESP32: hanya http ke IP lokal/privat atau *.local (cegah SSRF ke internet)."""
+    raw = (raw or ESP32_DEFAULT_URL).strip().rstrip("/")
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    host = parsed.hostname
+    if parsed.scheme != "http" or not host:
+        raise ValueError("Alamat ESP32 tidak valid (contoh: http://192.168.4.1)")
+    ok = host.lower().endswith(".local")
+    if not ok:
+        try:
+            ok = ipaddress.ip_address(host).is_private
+        except ValueError:
+            ok = False
+    if not ok:
+        raise ValueError("Alamat ESP32 harus IP lokal (mis. 192.168.4.1) atau berakhiran .local")
+    return f"http://{parsed.netloc}"
+
+
+def _esp32_disabled_response():
+    return jsonify({
+        "status": "error",
+        "message": "Mode ESP32 hanya aktif saat aplikasi dijalankan lokal di laptop "
+                   "yang terhubung ke Wi-Fi ESP32-CAM.",
+    }), 403
+
+
+@app.route("/")
+@app.route("/live")
+def live_page():
+    return render_template(
+        "live.html",
+        esp32_enabled=ESP32_PROXY,
+        esp32_url=ESP32_DEFAULT_URL,
+        yolo_available=is_yolo_installed(),
+    )
+
+
+_ESP32_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _esp32_get(url, timeout=8, max_bytes=1024):
+    """Panggil endpoint ESP32 secara langsung tanpa proxy sistem dan dengan Connection: close."""
+    req = urllib.request.Request(
+        url,
+        headers={"Connection": "close", "User-Agent": "KlasifikasiCitra/1.0"},
+    )
+    with _ESP32_OPENER.open(req, timeout=timeout) as resp:
+        ctype = resp.headers.get("Content-Type", "")
+        data = resp.read(max_bytes)
+    return ctype, data
+
+
+@app.route("/api/esp32/frame", methods=["GET"])
+def api_esp32_frame():
+    """Ambil 1 foto JPEG terbaru dari ESP32-CAM ({url}/capture) dan teruskan ke browser."""
+    if not ESP32_PROXY:
+        return _esp32_disabled_response()
+    try:
+        base = _esp32_base(request.args.get("url"))
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    try:
+        # Wi-Fi ESP32 kadang tersendat (lonjakan 2 dtk): beri waktu 20 dtk dan coba ulang 1x
+        try:
+            ctype, data = _esp32_get(base + "/capture", timeout=20, max_bytes=ESP32_MAX_BYTES + 1)
+        except Exception:
+            time.sleep(0.5)
+            ctype, data = _esp32_get(base + "/capture", timeout=20, max_bytes=ESP32_MAX_BYTES + 1)
+    except Exception as exc:
+        return jsonify({
+            "status": "error",
+            "message": f"Tidak bisa mengambil foto dari ESP32 ({base}/capture): {exc}. "
+                       "Pastikan laptop terhubung ke Wi-Fi ShoeSense-CAM dan tab capture lain ditutup.",
+        }), 502
+    if len(data) > ESP32_MAX_BYTES or not ctype.startswith("image/"):
+        return jsonify({"status": "error", "message": "Balasan ESP32 bukan gambar JPEG yang valid"}), 502
+    resp = Response(data, mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/esp32/led", methods=["GET"])
+def api_esp32_led():
+    """Nyalakan/matikan LED indikator ESP32 ({url}/led?state=on|off)."""
+    if not ESP32_PROXY:
+        return _esp32_disabled_response()
+    try:
+        base = _esp32_base(request.args.get("url"))
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    state = "on" if request.args.get("state") == "on" else "off"
+    try:
+        _esp32_get(f"{base}/led?state={state}", timeout=4, max_bytes=1024)
+    except Exception as exc:
+        return jsonify({"status": "error", "message": f"LED ESP32 gagal: {exc}"}), 502
+    return jsonify({"status": "success", "led": state})
+
+
+@app.route("/api/live", methods=["POST"])
+def api_live():
+    """Endpoint ringan untuk klasifikasi real-time & mode trigger YOLO.
+
+    Parameter opsional (form atau query):
+    - yolo_person: '1' untuk mengecek kehadiran orang (COCO class person=0)
+    - classify_mode:
+        * 'always'   : selalu jalankan SVM (default jika yolo_person=0)
+        * 'if_clear' : jalankan SVM hanya jika tidak ada orang (default jika yolo_person=1)
+        * 'never'    : hanya cek YOLO tanpa menjalankan SVM (hemat CPU saat standby)
+    """
+    try:
+        frame = request.files.get("image")
+        if frame is None:
+            return jsonify({"status": "error", "message": "Frame tidak dikirim"}), 400
+
+        buf = np.frombuffer(frame.read(), dtype=np.uint8)
+        bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if bgr is None:
+            return jsonify({"status": "error", "message": "Frame tidak valid"}), 400
+
+        yolo_raw = (request.form.get("yolo_person") or request.args.get("yolo_person") or "0").lower()
+        use_yolo = yolo_raw in ("1", "true", "yes")
+        default_mode = "if_clear" if use_yolo else "always"
+        classify_mode = (
+            request.form.get("classify_mode")
+            or request.args.get("classify_mode")
+            or default_mode
+        ).lower()
+        if classify_mode not in ("always", "if_clear", "never"):
+            classify_mode = default_mode
+
+        t_total = time.perf_counter()
+        person_info = {"has_person": False, "person_count": 0, "max_conf": 0.0, "boxes": []}
+        yolo_ms = 0.0
+
+        if use_yolo:
+            t_y = time.perf_counter()
+            person_info = detect_person_yolo(bgr)
+            yolo_ms = (time.perf_counter() - t_y) * 1000.0
+
+        should_classify = (
+            classify_mode == "always"
+            or (classify_mode == "if_clear" and not person_info["has_person"])
+        )
+
+        payload = {
+            "status": "success",
+            "has_person": person_info["has_person"],
+            "person_count": person_info["person_count"],
+            "person_max_conf": person_info["max_conf"],
+            "person_boxes": person_info["boxes"],
+            "yolo_ms": round(yolo_ms, 1),
+            "classified": False,
+        }
+
+        if should_classify:
+            t_s = time.perf_counter()
+            feats, _ = extract_features_from_bgr(bgr, with_visuals=False)
+            pred_label, proba_dict = predict_from_features(svm_model, feats)
+            svm_ms = (time.perf_counter() - t_s) * 1000.0
+            payload.update({
+                "classified": True,
+                "prediction": pred_label,
+                "p_berantakan": round(proba_dict.get("berantakan", 0.0), 4),
+                "p_rapi": round(proba_dict.get("rapi", 0.0), 4),
+                "svm_ms": round(svm_ms, 1),
+            })
+
+        payload["elapsed_ms"] = round((time.perf_counter() - t_total) * 1000.0, 1)
+        return jsonify(payload)
+    except Exception as exc:
+        logger.exception("Gagal memproses frame live")
+        return jsonify({"status": "error", "message": f"Gagal memproses frame: {exc}"}), 500
+
+
 @app.route("/api/status", methods=["GET"])
 def api_status():
     samples = list_sample_images(DATA_DIR, limit_per_class=200)
@@ -290,6 +566,8 @@ def api_status():
         "status": "ok",
         "service": "klasifikasi-citra",
         "model_loaded": svm_model is not None,
+        "yolo_installed": is_yolo_installed(),
+        "yolo_loaded": _yolo_model is not None,
         "classes": list(getattr(svm_model, "classes_", VALID_CLASSES)),
         "sample_count": len(samples),
     })
@@ -382,7 +660,22 @@ def api_classify():
 # ------------------------------------------------------------------------------
 # 4. Main Server Entrypoint
 # ------------------------------------------------------------------------------
+def preload_yolo_async():
+    """Muat & warmup YOLO di background saat server start agar klik Mulai pertama langsung cepat."""
+    if not is_yolo_installed() or not os.path.exists(YOLO_MODEL_PATH):
+        return
+
+    def _worker():
+        try:
+            get_yolo_model()
+        except Exception as exc:
+            logger.warning("Preload YOLO dilewati: %s", exc)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     logger.info("Memulai Klasifikasi Citra Service pada port %s...", port)
+    preload_yolo_async()
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
