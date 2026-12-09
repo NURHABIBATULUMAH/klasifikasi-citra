@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deteksi Real-Time: Rapi atau Berantakan</title>
+    <style>
+        :root {
+            --bg: #DDE4E7;
+            --card: #FFFFFF;
+            --line: #C5CFD3;
+            --ink: #16252D;
+            --dim: #5E6F78;
+            --rapi: #0E8A72;
+            --rapi-soft: #E1F5F0;
+            --messy: #C8234C;
+            --messy-soft: #FDEAEF;
+            --idle: #64748B;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: var(--bg);
+            color: var(--ink);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            min-height: 100vh;
+            padding: 20px 14px 40px;
+            display: flex;
+            justify-content: center;
+        }
+        .wrap { width: 100%; max-width: 900px; display: flex; flex-direction: column; gap: 16px; }
+        header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+        header h1 { font-size: 1.25rem; font-weight: 800; }
+        header a { font-size: .85rem; color: var(--dim); font-weight: 600; text-decoration: none; }
+        header a:hover { text-decoration: underline; }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            padding: 14px;
+            box-shadow: 0 2px 6px rgba(22, 37, 45, .06);
+        }
+
+        /* Kamera */
+        .video-box {
+            position: relative;
+            border-radius: 12px;
+            overflow: hidden;
+            background: #0B1120;
+            aspect-ratio: 4 / 3;
+            border: 6px solid var(--idle);
+            transition: border-color .25s;
+        }
+        .video-box.rapi { border-color: var(--rapi); }
+        .video-box.berantakan { border-color: var(--messy); }
+        .video-box.gerak, .video-box.orang { border-color: #F59E0B; }
+        video { width: 100%; height: 100%; object-fit: cover; display: block; }
+        #overlayCanvas {
+            position: absolute; inset: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+        }
+        .placeholder {
+            position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            text-align: center; padding: 20px;
+            color: #CBD5E1; font-size: .95rem; line-height: 1.5;
+        }
+        .tag {
+            position: absolute; top: 10px; left: 10px;
+            padding: 6px 14px; border-radius: 999px;
+            font-weight: 800; font-size: .95rem; color: #fff;
+            background: var(--idle);
+            transition: background .25s;
+        }
+        .video-box.rapi .tag { background: var(--rapi); }
+        .video-box.berantakan .tag { background: var(--messy); }
+        .video-box.gerak .tag, .video-box.orang .tag { background: #F59E0B; }
+        .hidden { display: none !important; }
+
+        /* Verdict */
+        .verdict {
+            text-align: center;
+            border-radius: 14px;
+            padding: 22px 12px;
+            background: #EEF2F3;
+            transition: background .25s;
+        }
+        .verdict.rapi { background: var(--rapi-soft); }
+        .verdict.berantakan { background: var(--messy-soft); }
+        .verdict.gerak, .verdict.orang { background: #FEF3C7; }
+        .verdict .kicker { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 800; }
+        .verdict .label {
+            font-size: clamp(2.2rem, 9vw, 4rem);
+            font-weight: 900; letter-spacing: -.02em;
+            margin: 6px 0; color: var(--idle);
+        }
+        .verdict.rapi .label { color: var(--rapi); }
+        .verdict.berantakan .label { color: var(--messy); }
+        .verdict.gerak .label, .verdict.orang .label { color: #B45309; font-size: clamp(1.8rem, 7vw, 3rem); }
+        .verdict .sub { font-size: .9rem; color: var(--dim); font-weight: 600; }
+
+        .meter { margin-top: 14px; }
+        .meter-bar {
+            height: 14px; border-radius: 999px; overflow: hidden;
+            background: var(--messy); display: flex;
+        }
+        .meter-bar .fill { background: var(--rapi); width: 50%; transition: width .2s; }
+        .meter-legend { display: flex; justify-content: space-between; margin-top: 5px; font-size: .78rem; font-weight: 700; color: var(--dim); }
+
+        .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        button {
+            border: 0; border-radius: 10px; padding: 11px 20px;
+            font-weight: 800; font-size: .95rem; cursor: pointer;
+            font-family: inherit;
+        }
+        #btnToggle { background: #0284C7; color: #fff; }
+        #btnToggle.stop { background: var(--messy); }
+        #btnFlip { background: #E2E8F0; color: var(--ink); }
+        .sound-toggle { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: .9rem; cursor: pointer; user-select: none; }
+        .sound-toggle input { width: 18px; height: 18px; cursor: pointer; }
+        .stats { margin-left: auto; font-size: .8rem; color: var(--dim); font-weight: 600; }
+
+        #espView { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .src-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; font-size: .9rem; font-weight: 700; }
+        .src-row select, .src-row input[type=text] { font: inherit; font-weight: 600; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+        .src-row input[type=text] { min-width: 190px; }
+        .hold-toggle { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: .9rem; cursor: pointer; user-select: none; }
+        .hold-toggle input { width: 18px; height: 18px; cursor: pointer; }
+        .events-title { font-size: .8rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin-bottom: 8px; }
+        .ev { font-size: .92rem; padding: 6px 0; border-bottom: 1px solid #EEF2F3; }
+        .ev:last-child { border-bottom: 0; }
+        .ev .t { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--dim); margin-right: 6px; }
+        .ev b.rapi { color: var(--rapi); } .ev b.berantakan { color: var(--messy); }
+        .ev-empty { font-size: .9rem; color: var(--dim); }
+        .privacy { font-size: .78rem; color: var(--dim); text-align: center; }
+        .msg { font-size: .85rem; line-height: 1.5; padding: 10px 12px; border-radius: 10px; }
+        .msg.error { background: var(--messy-soft); color: var(--messy); font-weight: 600; }
+        .msg.info { background: #E0F2FE; color: #075985; font-weight: 600; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <header>
+        <h1>👟 Deteksi Real-Time: Rapi atau Berantakan</h1>
+        <a href="/dashboard">Dashboard lengkap →</a>
+    </header>
+
+    <div class="card">
+        <div class="video-box" id="videoBox">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="espView" class="hidden"></canvas>
+            <canvas id="overlayCanvas"></canvas>
+            <div class="placeholder" id="placeholder">Klik <b>&nbsp;Mulai&nbsp;</b> lalu izinkan akses kamera.</div>
+            <div class="tag" id="tag">MENUNGGU</div>
+        </div>
+    </div>
+
+    <div class="verdict" id="verdict">
+        <div class="kicker">Status Sepatu</div>
+        <div class="label" id="label">—</div>
+        <div class="sub" id="sub">Belum ada deteksi</div>
+    </div>
+
+    <div class="card">
+        <div class="events-title">Riwayat perubahan (WIB)</div>
+        <div id="events"><div class="ev-empty">Belum ada perubahan.</div></div>
+    </div>
+
+    <div class="card">
+        {% if esp32_enabled %}
+        <div class="src-row">
+            <label>Sumber:
+                <select id="srcSel">
+                    <option value="device">Kamera perangkat (HP / webcam)</option>
+                    <option value="esp32">ESP32-CAM</option>
+                </select>
+            </label>
+            <input type="text" id="espUrl" class="hidden" value="{{ esp32_url }}" placeholder="http://192.168.4.1" aria-label="Alamat ESP32">
+            <label class="hidden" id="modeWrap">Ambil foto:
+                <select id="espMode">
+                    <option value="5000" selected>Otomatis tiap 5 detik (Hemat panas ESP32)</option>
+                    <option value="10000">Otomatis tiap 10 detik (Paling adem)</option>
+                    <option value="3000">Otomatis tiap 3 detik (Lebih responsif)</option>
+                    <option value="0">Manual (tombol Jepret)</option>
+                </select>
+            </label>
+            <label class="hold-toggle hidden" id="ledWrap"><input type="checkbox" id="ledOn" checked> 💡 LED ESP32 menyala saat berantakan</label>
+        </div>
+        {% endif %}
+        <div class="controls">
+            <button id="btnToggle">▶ Mulai</button>
+            <button id="btnShot" class="hidden">📸 Jepret</button>
+            <button id="btnFlip">🔄 Ganti Kamera</button>
+            <label class="sound-toggle"><input type="checkbox" id="soundOn" checked> 🔊 Suara</label>
+            <label class="hold-toggle" title="Pakai YOLO untuk mendeteksi orang: tunggu orang pergi baru otomatis jepret dan klasifikasi."><input type="checkbox" id="yoloOn" {% if yolo_available %}checked{% endif %}> 🎯 Trigger YOLO (orang pergi → jepret)</label>
+            <label class="hold-toggle" id="holdWrap" title="Matikan kalau kamera dipegang tangan / goyang"><input type="checkbox" id="holdOn" checked> ✋ Tahan saat ada gerakan</label>
+            <div class="stats" id="stats">FPS: – • Latensi: –</div>
+        </div>
+        {% if not yolo_available %}
+        <div class="msg info" id="yoloHint" style="margin-top:12px;">ℹ️ Paket <code>ultralytics</code> belum terpasang di Python. Jalankan <code>pip install ultralytics</code> untuk mengaktifkan Trigger YOLO.</div>
+        {% endif %}
+        <div class="msg error hidden" id="err" style="margin-top:12px;"></div>
+    </div>
+    <div class="privacy">🔒 Tidak ada gambar atau data yang disimpan di server. Frame diproses di memori lalu dibuang.</div>
+</div>
+
+<canvas id="canvas" width="256" height="256" class="hidden"></canvas>
+<canvas id="mcanvas" width="48" height="48" class="hidden"></canvas>
+
+<script>
+    // ---- Konfigurasi ----
+    const SIZE = 256;            // sama dengan resolusi model SVM di backend
+    const YOLO_W = 320;          // ukuran kirim frame ke YOLO (4:3, ringan & cepat)
+    const YOLO_H = 240;
+    const MIN_INTERVAL_MS = 120; // jeda minimal antar frame mode non-YOLO
+    const YOLO_CAM_INTERVAL_MS = 650;  // jeda pantau webcam saat aktif memantau orang
+    const YOLO_CLEAR_WAIT_MS = 1200;   // debounce webcam: orang harus hilang >= 1.2 dtk sebelum jepret
+    const ESP32_PERSON_POLL_MS = 2500; // saat ADA orang di ESP32, cek agak cepat biar pas pergi langsung jepret
+    const ESP32_CLEAR_CONFIRM = 2;     // konfirmasi 2x cek kosong berturut-turut di ESP32 sebelum jepret SVM
+    let SMOOTH_N = 5;          // rata-rata N prediksi terakhir biar tidak kedip-kedip
+    let MIN_SAMPLES = 3;       // butuh minimal N prediksi sebelum status boleh berubah
+
+    // ---- Deteksi gerakan (orang lewat / gatekeeper hemat CPU). ----
+    const MGRID = 48;            // gambar dikecilkan ke 48x48 untuk dibandingkan
+    const MOTION_PIXEL_DIFF = 25;   // selisih kecerahan (0-255) yang dianggap "berubah"
+    const MOTION_FRACTION = 0.03;   // >3% piksel berubah -> dianggap ada gerakan
+    const STILL_MS = 1500;          // gambar harus diam segini lama sebelum dipindai ulang
+
+    const $ = (id) => document.getElementById(id);
+    const video = $("video");
+    const canvas = $("canvas");
+    const ctx = canvas.getContext("2d");
+    const mcanvas = $("mcanvas");
+    const mctx = mcanvas.getContext("2d", { willReadFrequently: true });
+    const espView = $("espView");
+    const espCtx = espView.getContext("2d");
+    const overlayCanvas = $("overlayCanvas");
+    const overlayCtx = overlayCanvas.getContext("2d");
+    let espInterval = 0;         // jeda antar foto ESP32 (ms); 0 = manual
+    let manual = false;
+    let busy = false;
+    let source = "device";      // "device" (kamera browser) atau "esp32"
+
+    let stream = null;
+    let running = false;
+    let facing = "environment";
+    let recent = [];             // riwayat p_berantakan untuk smoothing
+    let lastTick = 0;
+    let fpsEma = 0;
+    let heldState = null;        // status terakhir yang valid ("rapi" / "berantakan")
+    let events = [];             // riwayat perubahan, hanya di memori browser
+    let prevGray = null;
+    let lastMotionAt = -1e9;
+    let needReset = false;
+    let uiMoving = false;
+    let personSeen = false;      // true kalau YOLO sempat melihat orang pada kunjungan ini
+    let clearSince = null;       // waktu mulai kosong setelah personSeen=true (debounce webcam)
+    let espClearCount = 0;       // penghitung cek kosong berturut-turut di ESP32
+    let hasBaseline = false;     // true kalau sudah ada 1x prediksi awal sejak Mulai
+    let loopTimer = null;        // timer loop berikutnya (bisa dibatalkan saat stop / jepret manual)
+
+    // ---- Suara ----
+    const STABLE_TICKS = 3;       // status harus bertahan N frame sebelum bunyi (anti salah alarm)
+    const REPEAT_MESSY_MS = 8000; // selama masih berantakan, ulangi peringatan tiap 8 detik
+    let audioCtx = null;
+    let stableState = null;       // status terakhir yang sudah dibunyikan
+    let candState = null, candCount = 0;
+    let lastSoundAt = 0;
+
+    function unlockAudio() {      // harus dipanggil dari klik user (aturan browser)
+        try {
+            audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === "suspended") audioCtx.resume();
+        } catch (e) { /* tanpa audio pun halaman tetap jalan */ }
+    }
+
+    function beep(freq, startOffset, dur, type = "sine", vol = 0.25) {
+        if (!audioCtx) return;
+        const t = audioCtx.currentTime + startOffset;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + dur + 0.05);
+    }
+
+    function speak(text) {
+        if (!("speechSynthesis" in window)) return;
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "id-ID";
+        u.rate = 1;
+        window.speechSynthesis.speak(u);
+    }
+
+    function playAlert(state) {
+        if (!$("soundOn").checked) return;
+        lastSoundAt = performance.now();
+        if (state === "berantakan") {
+            beep(880, 0, 0.18, "square", 0.2);
+            beep(660, 0.22, 0.18, "square", 0.2);
+            beep(880, 0.44, 0.18, "square", 0.2);
+            setTimeout(() => speak("Berantakan, tolong dirapikan"), 700);
+        } else {
+            beep(660, 0, 0.15, "sine", 0.25);
+            beep(990, 0.17, 0.25, "sine", 0.25);
+            setTimeout(() => speak("Rapi"), 500);
+        }
+    }
+
+    function handleSound(state) {
+        if (state === candState) candCount++; else { candState = state; candCount = 1; }
+        if (candCount < STABLE_TICKS) return;
+        if (state !== stableState) {                 // status berubah dan sudah stabil
+            stableState = state;
+            playAlert(state);
+        } else if (state === "berantakan" && performance.now() - lastSoundAt > REPEAT_MESSY_MS) {
+            playAlert(state);                        // masih berantakan: ingatkan lagi
+        }
+    }
+
+    function showError(msg) {
+        const el = $("err");
+        if (!msg) { el.classList.add("hidden"); return; }
+        el.textContent = msg;
+        el.classList.remove("hidden");
+    }
+
+    const NAME = { rapi: "RAPI", berantakan: "BERANTAKAN", gerak: "ADA GERAKAN", orang: "ADA ORANG", idle: "MENUNGGU" };
+
+    function setState(state) { // "rapi" | "berantakan" | "gerak" | "orang" | "idle"
+        for (const id of ["videoBox", "verdict"]) {
+            $(id).classList.remove("rapi", "berantakan", "gerak", "orang");
+            if (state !== "idle") $(id).classList.add(state);
+        }
+        $("tag").textContent = NAME[state];
+        $("label").textContent = state === "idle" ? "—" : NAME[state];
+    }
+
+    function clearOverlay() {
+        if (overlayCanvas.width && overlayCanvas.height) {
+            overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        }
+    }
+
+    function drawPersonBoxes(boxes) {
+        const box = $("videoBox");
+        const w = box.clientWidth || 640;
+        const h = box.clientHeight || 480;
+        if (overlayCanvas.width !== w || overlayCanvas.height !== h) {
+            overlayCanvas.width = w;
+            overlayCanvas.height = h;
+        }
+        overlayCtx.clearRect(0, 0, w, h);
+        if (!boxes || !boxes.length) return;
+
+        overlayCtx.lineWidth = 3;
+        overlayCtx.font = "bold 13px sans-serif";
+        for (const b of boxes) {
+            const x = b.x1 * w;
+            const y = b.y1 * h;
+            const bw = Math.max(8, (b.x2 - b.x1) * w);
+            const bh = Math.max(8, (b.y2 - b.y1) * h);
+            overlayCtx.strokeStyle = "#F59E0B";
+            overlayCtx.strokeRect(x, y, bw, bh);
+            const label = `Orang ${Math.round((b.conf || 0) * 100)}%`;
+            const tw = overlayCtx.measureText(label).width + 10;
+            const ly = Math.max(0, y - 22);
+            overlayCtx.fillStyle = "#F59E0B";
+            overlayCtx.fillRect(x, ly, tw, 20);
+            overlayCtx.fillStyle = "#111827";
+            overlayCtx.fillText(label, x + 5, ly + 14);
+        }
+    }
+
+    function renderEvents() {
+        const el = $("events");
+        if (!events.length) { el.innerHTML = '<div class="ev-empty">Belum ada perubahan.</div>'; return; }
+        el.innerHTML = events.slice().reverse().map((e) => {
+            const t = e.t.toLocaleTimeString("en-GB", { hour12: false, timeZone: "Asia/Jakarta" });
+            const body = e.from
+                ? `${NAME[e.from]} → <b class="${e.to}">${NAME[e.to]}</b>`
+                : `terdeteksi pertama: <b class="${e.to}">${NAME[e.to]}</b>`;
+            return `<div class="ev"><span class="t">${t}</span>${body}</div>`;
+        }).join("");
+    }
+
+    // Fraksi piksel yang berubah antara dua gambar abu-abu (array angka sama panjang)
+    function motionFraction(prev, cur, pixelDiff) {
+        let changed = 0;
+        for (let i = 0; i < cur.length; i++) {
+            if (Math.abs(cur[i] - prev[i]) > pixelDiff) changed++;
+        }
+        return changed / cur.length;
+    }
+
+    // ---- Sumber gambar: kamera perangkat atau ESP32-CAM ----
+    const currentSource = () => ($("srcSel") ? $("srcSel").value : "device");
+    const espUrl = () => ($("espUrl") ? $("espUrl").value.trim() : "");
+
+    async function fetchEspFrame() {
+        const res = await fetch("/api/esp32/frame?url=" + encodeURIComponent(espUrl()), { cache: "no-store" });
+        if (!res.ok) {
+            let msg = "ESP32 tidak merespons";
+            try { msg = (await res.json()).message || msg; } catch (e) { /* abaikan */ }
+            throw new Error(msg);
+        }
+        return await createImageBitmap(await res.blob());
+    }
+
+    function drawEsp(bmp) {
+        if (espView.width !== bmp.width) { espView.width = bmp.width; espView.height = bmp.height; }
+        espCtx.drawImage(bmp, 0, 0);
+    }
+
+    async function startEsp32() {
+        stopStream();
+        const bmp = await fetchEspFrame();              // tes sambungan; gagal -> error yang jelas
+        drawEsp(bmp);
+        video.classList.add("hidden");
+        espView.classList.remove("hidden");
+        $("placeholder").classList.add("hidden");
+        return bmp;
+    }
+
+    // Ambil 1 frame dari sumber aktif (video / gambar ESP32), atau null kalau belum siap
+    async function grabFrame() {
+        if (source === "esp32") {
+            const bmp = await fetchEspFrame();
+            drawEsp(bmp);
+            return bmp;
+        }
+        return video.videoWidth > 0 ? video : null;
+    }
+
+    function setLed(on) {                            // fire-and-forget, hanya mode ESP32
+        if (source !== "esp32") return;
+        if (on && $("ledOn") && !$("ledOn").checked) return;
+        fetch("/api/esp32/led?state=" + (on ? "on" : "off") + "&url=" + encodeURIComponent(espUrl())).catch(() => {});
+    }
+
+    // hitung perubahan piksel dibanding frame sebelumnya (tanpa efek samping UI)
+    function sampleMotion(src) {
+        const now = performance.now();
+        mctx.drawImage(src, 0, 0, MGRID, MGRID);
+        const d = mctx.getImageData(0, 0, MGRID, MGRID).data;
+        const gray = new Array(MGRID * MGRID);
+        for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+            gray[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+        }
+        const changedNow = Boolean(prevGray && motionFraction(prevGray, gray, MOTION_PIXEL_DIFF) > MOTION_FRACTION);
+        if (changedNow) lastMotionAt = now;
+        prevGray = gray;
+        return { changedNow, recentlyMoving: (now - lastMotionAt) < STILL_MS };
+    }
+
+    // true = sedang ada gerakan (dan fitur "tahan" menyala)
+    function checkMotion(src) {
+        const { recentlyMoving } = sampleMotion(src);
+        return $("holdOn").checked && recentlyMoving;
+    }
+
+    async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error(
+                "Kamera diblokir browser karena halaman ini bukan HTTPS. " +
+                "Buka lewat http://localhost, atau pasang HTTPS (Cloudflare Tunnel / Nginx / Caddy)."
+            );
+        }
+        stopStream();
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+        });
+        video.srcObject = stream;
+        await video.play();
+        $("placeholder").classList.add("hidden");
+    }
+
+    function stopStream() {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+        video.srcObject = null;
+    }
+
+    async function start() {
+        showError("");
+        unlockAudio();
+        stableState = null; candState = null; candCount = 0;
+        heldState = null; events = []; prevGray = null; lastMotionAt = -1e9;
+        needReset = false; uiMoving = false;
+        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false;
+        clearOverlay();
+        renderEvents();
+        source = currentSource();
+        let initialEspBmp = null;
+        $("sub").textContent = source === "esp32" ? "📡 Menghubungkan ke ESP32-CAM..." : "📷 Menyalakan kamera...";
+        try {
+            if (source === "esp32") initialEspBmp = await startEsp32(); else await startCamera();
+        } catch (e) {
+            $("sub").textContent = "Gagal menghubungkan kamera";
+            showError(e.name === "NotAllowedError" ? "Izin kamera ditolak. Izinkan akses kamera di browser." : e.message);
+            return;
+        }
+        running = true;
+        recent = [];
+        espInterval = source === "esp32" ? parseInt($("espMode").value, 10) : 0;
+        manual = source === "esp32" && espInterval === 0;
+        const useYolo = $("yoloOn") && $("yoloOn").checked && !manual;
+        SMOOTH_N = (source === "esp32" || useYolo) ? 2 : 5;
+        MIN_SAMPLES = (source === "esp32" || useYolo) ? 1 : 3;
+        $("btnToggle").textContent = "■ Berhenti";
+        $("btnToggle").classList.add("stop");
+        // Langsung proses foto pertama saat Mulai tanpa menunggu jeda 5 detik dulu
+        busy = true;
+        loop(initialEspBmp, manual);
+    }
+
+    function stop() {
+        const wasMessy = heldState === "berantakan";
+        running = false;
+        if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        if (wasMessy) setLed(false);
+        stopStream();
+        clearOverlay();
+        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false;
+        video.classList.remove("hidden");
+        espView.classList.add("hidden");
+        $("placeholder").classList.remove("hidden");
+        $("btnToggle").textContent = "▶ Mulai";
+        $("btnToggle").classList.remove("stop");
+        $("sub").textContent = "Dihentikan";
+        $("stats").textContent = "FPS: – • Latensi: –";
+        setState("idle");
+    }
+
+    function applySmoothing(pMessy) {
+        recent.push(pMessy);
+        if (recent.length > SMOOTH_N) recent.shift();
+        if (recent.length < MIN_SAMPLES) return;     // tunggu beberapa prediksi dulu
+        const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+        const isMessy = avg >= 0.5;
+
+        const state = isMessy ? "berantakan" : "rapi";
+        if (state !== heldState) {                   // catat perubahan status
+            events.push({ t: new Date(), from: heldState, to: state });
+            if (events.length > 20) events.shift();
+            heldState = state;
+            renderEvents();
+            setLed(state === "berantakan");
+        }
+        setState(state);
+        $("sub").textContent = "Deteksi real-time dari kamera";
+        handleSound(state);
+    }
+
+    async function sendFrameToApi(src, useYolo, classifyMode) {
+        const w = useYolo ? YOLO_W : SIZE;
+        const h = useYolo ? YOLO_H : SIZE;
+        if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+        }
+        ctx.drawImage(src, 0, 0, w, h);
+        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+        const fd = new FormData();
+        fd.append("image", blob, "frame.jpg");
+        fd.append("yolo_person", useYolo ? "1" : "0");
+        fd.append("classify_mode", classifyMode);
+
+        const res = await fetch("/api/live", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || data.status !== "success") throw new Error(data.message || "Server error");
+        return data;
+    }
+
+    async function loop(preloadedSrc = null, forceClassify = false) {
+        if (!running) return;
+        if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+        const t0 = performance.now();
+        const useYolo = !forceClassify && $("yoloOn") && $("yoloOn").checked && !manual;
+        let capMs = 0;
+        if (manual || forceClassify) { $("btnShot").disabled = true; $("sub").textContent = "📸 Mengambil foto dari ESP32..."; }
+        try {
+            const src = preloadedSrc || await grabFrame();
+            capMs = preloadedSrc ? 0 : (performance.now() - t0);
+            if (manual || forceClassify) $("sub").textContent = "🧠 Foto diterima, sedang memprediksi...";
+            if (!running) return;
+
+            if (src && useYolo) {
+                // Mode Trigger YOLO:
+                // - Webcam: gunakan motion lokal sebagai gatekeeper (0 request API saat ruangan diam)
+                // - ESP32 : standby sesuai interval hemat panas (default 5 dtk), plus deteksi selisih
+                //           piksel antar-jeda agar tetap sadar jika ada orang lewat cepat < 5 dtk.
+                const { changedNow, recentlyMoving } = sampleMotion(src);
+                const needApiCheck = (source === "esp32") || !hasBaseline || personSeen || recentlyMoving;
+
+                if (!needApiCheck) {
+                    clearOverlay();
+                    setState(heldState || "idle");
+                    $("sub").textContent = "Standby hemat CPU (diam) • Menunggu ada orang datang...";
+                    $("stats").textContent = "Standby: 0 request/dtk (hemat)";
+                } else {
+                    const now = performance.now();
+                    let classifyMode = "never";
+                    if (!hasBaseline) {
+                        classifyMode = "if_clear";
+                        $("sub").textContent = "🧠 Foto diterima, menganalisis YOLO + SVM...";
+                    } else if (personSeen) {
+                        if (source === "esp32") {
+                            // ESP32: konfirmasi ESP32_CLEAR_CONFIRM kali kosong berturut-turut
+                            classifyMode = (espClearCount + 1 >= ESP32_CLEAR_CONFIRM) ? "if_clear" : "never";
+                        } else {
+                            // Webcam: tunggu orang hilang minimal YOLO_CLEAR_WAIT_MS agar tidak kedip
+                            classifyMode = (clearSince !== null && (now - clearSince) >= YOLO_CLEAR_WAIT_MS)
+                                ? "if_clear"
+                                : "never";
+                        }
+                    } else if (source === "esp32" && changedNow) {
+                        // Orang lewat cepat di sela jeda standby ESP32 namun kondisi area berubah -> cek SVM jika aman
+                        classifyMode = "if_clear";
+                    }
+
+                    const data = await sendFrameToApi(src, true, classifyMode);
+                    if (!running) return;
+                    showError("");
+
+                    if (data.has_person) {
+                        personSeen = true;
+                        clearSince = null;
+                        espClearCount = 0;
+                        drawPersonBoxes(data.person_boxes);
+                        setState("orang");
+                        const heldLabel = heldState ? NAME[heldState] : "belum ada";
+                        $("sub").textContent = `👤 ${data.person_count} orang terdeteksi — menunggu pergi untuk jepret... (Terakhir: ${heldLabel})`;
+                    } else {
+                        clearOverlay();
+                        if (personSeen && !data.classified) {
+                            if (source === "esp32") {
+                                espClearCount++;
+                                setState("orang");
+                                $("sub").textContent = `Orang keluar frame — konfirmasi ulang (${espClearCount}/${ESP32_CLEAR_CONFIRM})...`;
+                            } else {
+                                if (clearSince === null) clearSince = performance.now();
+                                const waited = ((performance.now() - clearSince) / 1000).toFixed(1);
+                                setState("orang");
+                                $("sub").textContent = `Orang keluar frame (${waited} dtk) — bersiap jepret...`;
+                            }
+                        } else if (data.classified) {
+                            const wasTriggered = personSeen;
+                            const wasFastChange = !personSeen && hasBaseline && source === "esp32" && changedNow;
+                            hasBaseline = true;
+                            personSeen = false;
+                            clearSince = null;
+                            espClearCount = 0;
+                            if (wasTriggered || source === "esp32") {
+                                recent = [data.p_berantakan, data.p_berantakan];
+                            }
+                            applySmoothing(data.p_berantakan);
+                            if (wasTriggered) {
+                                $("sub").textContent = "📸 Orang baru pergi — otomatis dijepret & diklasifikasi!";
+                            } else if (wasFastChange) {
+                                $("sub").textContent = "📸 Terdeteksi perubahan area — otomatis dicek ulang!";
+                            }
+                        } else {
+                            setState(heldState || "idle");
+                            $("sub").textContent = source === "esp32"
+                                ? `Standby hemat ESP32 (tiap ${(espInterval / 1000).toFixed(0)} dtk) • Menunggu ada orang...`
+                                : "Standby • Tidak ada orang (SVM dilewati)";
+                        }
+                    }
+
+                    const totalMs = performance.now() - t0;
+                    const yoloTxt = `YOLO: ${data.yolo_ms.toFixed(0)} ms`;
+                    const svmTxt = data.classified ? ` • SVM: ${data.svm_ms.toFixed(0)} ms` : " • SVM: skip";
+                    $("stats").textContent = source === "esp32"
+                        ? `ESP32: ${capMs.toFixed(0)} ms • ${yoloTxt}${svmTxt} • Total: ${totalMs.toFixed(0)} ms`
+                        : `${yoloTxt}${svmTxt} • Total: ${totalMs.toFixed(0)} ms`;
+                }
+            } else if (src && !manual && !forceClassify && checkMotion(src)) {
+                // Mode lama (tanpa YOLO): ada gerakan -> tahan hasil terakhir
+                clearOverlay();
+                needReset = true;
+                uiMoving = true;
+                setState("gerak");
+                $("sub").textContent = `Hasil terakhir ditahan: ${heldState ? NAME[heldState] : "belum ada"}. Menunggu gambar diam...`;
+            } else if (src) {
+                clearOverlay();
+                if (uiMoving) {
+                    uiMoving = false;
+                    setState(heldState || "idle");
+                    $("sub").textContent = "Deteksi real-time dari kamera";
+                }
+                if (needReset) { recent = []; needReset = false; }
+                const data = await sendFrameToApi(src, false, "always");
+
+                if (!running) return;
+                showError("");
+                if (manual || forceClassify) {
+                    hasBaseline = true;
+                    personSeen = false;
+                    clearSince = null;
+                    espClearCount = 0;
+                    recent = [data.p_berantakan, data.p_berantakan];
+                }
+                applySmoothing(data.p_berantakan);
+
+                const now = performance.now();
+                if (lastTick) {
+                    const inst = 1000 / (now - lastTick);
+                    fpsEma = fpsEma ? fpsEma * 0.8 + inst * 0.2 : inst;
+                }
+                lastTick = now;
+                $("stats").textContent = source === "esp32"
+                    ? `Foto ESP32: ${capMs.toFixed(0)} ms • Prediksi: ${data.elapsed_ms.toFixed(0)} ms • Total: ${(performance.now() - t0).toFixed(0)} ms`
+                    : `FPS: ${fpsEma.toFixed(1)} • Latensi: ${data.elapsed_ms.toFixed(0)} ms`;
+            }
+        } catch (e) {
+            showError("Gagal: " + e.message);
+            await new Promise((r) => setTimeout(r, 1000));
+        }
+        // frame berikutnya baru dikirim setelah respons sebelumnya selesai (tidak menumpuk)
+        busy = false;
+        $("btnShot").disabled = false;
+        if (running && !manual) {
+            let gap = MIN_INTERVAL_MS;
+            if (source === "esp32") {
+                gap = (useYolo && personSeen) ? Math.min(espInterval, ESP32_PERSON_POLL_MS) : espInterval;
+            } else if (useYolo) {
+                gap = YOLO_CAM_INTERVAL_MS;
+            }
+            loopTimer = setTimeout(() => loop(), Math.max(0, gap - (performance.now() - t0)));
+        }
+    }
+
+    $("btnShot").addEventListener("click", () => {
+        if (!running || source !== "esp32" || busy) return;
+        if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+        busy = true;
+        loop(null, true);
+    });
+    $("btnToggle").addEventListener("click", () => (running ? stop() : start()));
+    $("btnFlip").addEventListener("click", async () => {
+        facing = facing === "environment" ? "user" : "environment";
+        if (running) {
+            try { await startCamera(); } catch (e) { showError(e.message); }
+        }
+    });
+    if ($("srcSel")) {
+        $("srcSel").addEventListener("change", () => {
+            const esp = currentSource() === "esp32";
+            $("espUrl").classList.toggle("hidden", !esp);
+            $("ledWrap").classList.toggle("hidden", !esp);
+            $("modeWrap").classList.toggle("hidden", !esp);
+            $("btnShot").classList.toggle("hidden", !esp);
+            $("btnFlip").classList.toggle("hidden", esp);
+            if (running) stop();                     // ganti sumber -> mulai ulang manual
+        });
+    }
+    if ($("espMode")) {
+        $("espMode").addEventListener("change", () => {
+            if (running) stop();                     // ganti mode -> mulai ulang manual
+        });
+    }
+    if ($("yoloOn")) {
+        const syncHoldToggle = () => {
+            $("holdWrap").classList.toggle("hidden", $("yoloOn").checked);
+        };
+        syncHoldToggle();
+        $("yoloOn").addEventListener("change", () => {
+            syncHoldToggle();
+            personSeen = false;
+            clearSince = null;
+            espClearCount = 0;
+            clearOverlay();
+        });
+    }
+    $("soundOn").addEventListener("change", () => { if ($("soundOn").checked) unlockAudio(); });
+    window.addEventListener("beforeunload", stopStream);
+</script>
+</body>
+</html>

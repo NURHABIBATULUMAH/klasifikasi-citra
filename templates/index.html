@@ -639,6 +639,7 @@
             </div>
             <div class="header-badges">
                 <div class="badge">🐳 Docker: Port 5000 (Host 8005)</div>
+                <a class="badge" href="/" style="text-decoration:none; background:rgba(2,132,199,0.35); border-color:rgba(125,211,252,0.6);">🎥 Mode Real-Time</a>
                 <div class="badge badge-live" id="apiBadge">
                     <div class="pulse-dot"></div>
                     <span id="apiStatusText">Model SVM Aktif</span>
@@ -670,12 +671,12 @@
                         <strong>{{ metrics.svm.input_resolution or "256x256" }}</strong>
                     </div>
                     <div class="spec-box">
-                        <span>Akurasi Test</span>
-                        <strong>{{ "%.2f"|format((metrics.svm.test_accuracy or 0.875) * 100) }}%</strong>
+                        <span>Jumlah Fitur</span>
+                        <strong>{{ feature_count }} Fitur</strong>
                     </div>
                     <div class="spec-box">
-                        <span>F1 / Fitur</span>
-                        <strong>{{ "%.2f"|format(metrics.svm.f1_score or 0.89) }} / {{ feature_count }}</strong>
+                        <span>Kelas</span>
+                        <strong>Rapi / Berantakan</strong>
                     </div>
                 </div>
 
