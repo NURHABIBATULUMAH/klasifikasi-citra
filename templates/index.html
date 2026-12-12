@@ -778,22 +778,6 @@
                                 <div class="verdict-title" id="verdictTitle"></div>
                                 <p id="verdictDesc" style="font-size:0.9rem;"></p>
                             </div>
-                            <div class="prob-grid">
-                                <div class="prob-card">
-                                    <div class="prob-row">
-                                        <span>🟢 Probabilitas Rapi</span>
-                                        <span id="probRapiText">0.0%</span>
-                                    </div>
-                                    <div class="bar-track"><div class="bar-fill bar-rapi" id="probRapiBar" style="width:0%;"></div></div>
-                                </div>
-                                <div class="prob-card">
-                                    <div class="prob-row">
-                                        <span>🔴 Probabilitas Berantakan</span>
-                                        <span id="probMessyText">0.0%</span>
-                                    </div>
-                                    <div class="bar-track"><div class="bar-fill bar-messy" id="probMessyBar" style="width:0%;"></div></div>
-                                </div>
-                            </div>
                         </div>
                     </div>
 
@@ -939,7 +923,7 @@
         // Camera WebRTC
         async function startCamera() {
             try {
-                mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+                mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } } });
                 const video = document.getElementById("cameraFeed");
                 video.srcObject = mediaStream;
                 video.style.display = "block";
@@ -1030,22 +1014,14 @@
         }
 
         function buildGaugeSvg(confidence, isRapi) {
-            const pct = Math.max(0, Math.min(100, confidence * 100));
-            const r = 52;
-            const c = 2 * Math.PI * r;
-            const offset = c * (1 - pct / 100);
+            // Tanpa persentase: cincin penuh + label status saja
             const color = isRapi ? "#0E8A72" : "#C8234C";
             const statusText = isRapi ? "RAPI" : "BERANTAKAN";
             return `
                 <svg width="136" height="136" viewBox="0 0 136 136">
-                    <circle cx="68" cy="68" r="${r}" fill="none" stroke="#D3DCE0" stroke-width="11"/>
-                    <circle cx="68" cy="68" r="${r}" fill="none" stroke="${color}" stroke-width="11"
-                            stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
-                            transform="rotate(-90 68 68)"/>
-                    <text x="68" y="65" text-anchor="middle" fill="#16252D" font-size="22" font-weight="800">${pct.toFixed(1)}%</text>
-                    <text x="68" y="84" text-anchor="middle" fill="${color}" font-size="10.5" font-weight="800">${statusText}</text>
+                    <circle cx="68" cy="68" r="52" fill="none" stroke="${color}" stroke-width="11"/>
+                    <text x="68" y="74" text-anchor="middle" fill="${color}" font-size="${isRapi ? 22 : 14}" font-weight="800">${statusText}</text>
                 </svg>
-                <div style="font-size:0.78rem; font-weight:700; color:var(--dim-color); margin-top:2px;">Confidence Score</div>
             `;
         }
 
@@ -1089,8 +1065,6 @@
             document.getElementById("resultCard").classList.remove("hidden");
 
             const isRapi = data.prediction === "rapi";
-            const rapiPct = (data.probabilities.rapi || 0) * 100;
-            const messyPct = (data.probabilities.berantakan || 0) * 100;
 
             document.getElementById("gaugeCard").innerHTML = buildGaugeSvg(data.confidence, isRapi);
 
@@ -1102,10 +1076,6 @@
                 ? "Penataan sepatu terdeteksi teratur dengan sebaran tepi dan clutter yang terkendali."
                 : "Terdeteksi kepadatan objek, kontur fragmen, atau sebaran clutter yang tinggi.";
 
-            document.getElementById("probRapiText").textContent = `${rapiPct.toFixed(1)}%`;
-            document.getElementById("probMessyText").textContent = `${messyPct.toFixed(1)}%`;
-            document.getElementById("probRapiBar").style.width = `${rapiPct.toFixed(1)}%`;
-            document.getElementById("probMessyBar").style.width = `${messyPct.toFixed(1)}%`;
 
             rerenderVisuals();
 
