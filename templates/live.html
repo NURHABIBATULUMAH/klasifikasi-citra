@@ -213,6 +213,7 @@
     const SIZE = 256;            // sama dengan resolusi model SVM di backend
     const YOLO_W = 320;          // ukuran kirim frame ke YOLO (4:3, ringan & cepat)
     const YOLO_H = 240;
+    const SEND_MAX_SIDE = 1280;  // sisi terpanjang frame yang dikirim ke SVM (model dilatih dengan foto besar; 1280 px sudah ~ sama akuratnya dengan resolusi penuh)
     const MIN_INTERVAL_MS = 120; // jeda minimal antar frame mode non-YOLO
     const YOLO_CAM_INTERVAL_MS = 650;  // jeda pantau webcam saat aktif memantau orang
     const YOLO_CLEAR_WAIT_MS = 1200;   // debounce webcam: orang harus hilang >= 1.2 dtk sebelum jepret
@@ -258,6 +259,7 @@
     let clearSince = null;       // waktu mulai kosong setelah personSeen=true (debounce webcam)
     let espClearCount = 0;       // penghitung cek kosong berturut-turut di ESP32
     let hasBaseline = false;     // true kalau sudah ada 1x prediksi awal sejak Mulai
+    let scenePending = false;    // true kalau adegan berubah (kamera digeser / sepatu dipindah) dan belum diklasifikasi ulang
     let loopTimer = null;        // timer loop berikutnya (bisa dibatalkan saat stop / jepret manual)
 
     // ---- Suara ----
@@ -369,7 +371,7 @@
             const bh = Math.max(8, (b.y2 - b.y1) * h);
             overlayCtx.strokeStyle = "#F59E0B";
             overlayCtx.strokeRect(x, y, bw, bh);
-            const label = `Orang ${Math.round((b.conf || 0) * 100)}%`;
+            const label = "Orang";
             const tw = overlayCtx.measureText(label).width + 10;
             const ly = Math.max(0, y - 22);
             overlayCtx.fillStyle = "#F59E0B";
@@ -475,7 +477,7 @@
         }
         stopStream();
         stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
+            video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } },
             audio: false,
         });
         video.srcObject = stream;
@@ -493,9 +495,9 @@
         showError("");
         unlockAudio();
         stableState = null; candState = null; candCount = 0;
-        heldState = null; events = []; prevGray = null; lastMotionAt = -1e9;
+        heldState = null; events = []; prevGray = null; lastMotionAt = -1e9; scenePending = false;
         needReset = false; uiMoving = false;
-        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false;
+        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false; scenePending = false;
         clearOverlay();
         renderEvents();
         source = currentSource();
@@ -530,7 +532,7 @@
         if (wasMessy) setLed(false);
         stopStream();
         clearOverlay();
-        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false;
+        personSeen = false; clearSince = null; espClearCount = 0; hasBaseline = false; scenePending = false;
         video.classList.remove("hidden");
         espView.classList.add("hidden");
         $("placeholder").classList.remove("hidden");
@@ -562,8 +564,18 @@
     }
 
     async function sendFrameToApi(src, useYolo, classifyMode) {
-        const w = useYolo ? YOLO_W : SIZE;
-        const h = useYolo ? YOLO_H : SIZE;
+        // Hanya cek YOLO (SVM tidak jalan) -> frame kecil cukup & hemat bandwidth.
+        // Saat SVM dijalankan -> kirim resolusi tinggi (tanpa upscale) agar cocok dengan data latih.
+        let w = YOLO_W, h = YOLO_H;
+        if (!(useYolo && classifyMode === "never")) {
+            const sw = src.videoWidth || src.width || 0;
+            const sh = src.videoHeight || src.height || 0;
+            if (sw > 0 && sh > 0) {
+                const k = Math.min(1, SEND_MAX_SIDE / Math.max(sw, sh));
+                w = Math.round(sw * k);
+                h = Math.round(sh * k);
+            }
+        }
         if (canvas.width !== w || canvas.height !== h) {
             canvas.width = w;
             canvas.height = h;
@@ -600,7 +612,8 @@
                 // - ESP32 : standby sesuai interval hemat panas (default 5 dtk), plus deteksi selisih
                 //           piksel antar-jeda agar tetap sadar jika ada orang lewat cepat < 5 dtk.
                 const { changedNow, recentlyMoving } = sampleMotion(src);
-                const needApiCheck = (source === "esp32") || !hasBaseline || personSeen || recentlyMoving;
+                if (changedNow) scenePending = true;   // catat: adegan berubah, harus diklasifikasi ulang setelah diam
+                const needApiCheck = (source === "esp32") || !hasBaseline || personSeen || recentlyMoving || scenePending;
 
                 if (!needApiCheck) {
                     clearOverlay();
@@ -625,6 +638,9 @@
                         }
                     } else if (source === "esp32" && changedNow) {
                         // Orang lewat cepat di sela jeda standby ESP32 namun kondisi area berubah -> cek SVM jika aman
+                        classifyMode = "if_clear";
+                    } else if (scenePending && !recentlyMoving) {
+                        // Webcam: adegan sudah berubah lalu DIAM -> klasifikasi ulang (server tetap skip kalau ada orang)
                         classifyMode = "if_clear";
                     }
 
@@ -656,11 +672,14 @@
                         } else if (data.classified) {
                             const wasTriggered = personSeen;
                             const wasFastChange = !personSeen && hasBaseline && source === "esp32" && changedNow;
+                            const freshStart = !hasBaseline || scenePending;   // prediksi pertama / adegan baru: abaikan riwayat lama
+                            const wasSceneChange = scenePending && !personSeen && hasBaseline && source !== "esp32";
                             hasBaseline = true;
+                            scenePending = false;
                             personSeen = false;
                             clearSince = null;
                             espClearCount = 0;
-                            if (wasTriggered || source === "esp32") {
+                            if (wasTriggered || source === "esp32" || freshStart) {
                                 recent = [data.p_berantakan, data.p_berantakan];
                             }
                             applySmoothing(data.p_berantakan);
@@ -668,6 +687,8 @@
                                 $("sub").textContent = "📸 Orang baru pergi — otomatis dijepret & diklasifikasi!";
                             } else if (wasFastChange) {
                                 $("sub").textContent = "📸 Terdeteksi perubahan area — otomatis dicek ulang!";
+                            } else if (wasSceneChange) {
+                                $("sub").textContent = "📸 Adegan berubah lalu diam — otomatis dicek ulang!";
                             }
                         } else {
                             setState(heldState || "idle");
