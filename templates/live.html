@@ -309,7 +309,7 @@
             beep(880, 0, 0.18, "square", 0.2);
             beep(660, 0.22, 0.18, "square", 0.2);
             beep(880, 0.44, 0.18, "square", 0.2);
-            setTimeout(() => speak("Berantakan, tolong dirapikan"), 700);
+            setTimeout(() => speak("Berantakan. Tolong segera rapikan."), 700);
         } else {
             beep(660, 0, 0.15, "sine", 0.25);
             beep(990, 0.17, 0.25, "sine", 0.25);
@@ -323,7 +323,7 @@
         lastSoundAt = performance.now();
         stableState = state;                        // supaya handleSound tidak ikut membunyikan lagi
         if (!("speechSynthesis" in window)) { playAlert(state); return; }   // cadangan: nada saja
-        speak(state === "berantakan" ? "Berantakan" : "Rapi");
+        speak(state === "berantakan" ? "Berantakan. Tolong segera rapikan." : "Rapi");
     }
 
     function handleSound(state) {
