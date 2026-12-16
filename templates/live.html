@@ -182,6 +182,7 @@
                     <option value="5000" selected>Otomatis tiap 5 detik (Hemat panas ESP32)</option>
                     <option value="10000">Otomatis tiap 10 detik (Paling adem)</option>
                     <option value="3000">Otomatis tiap 3 detik (Lebih responsif)</option>
+                    <option value="1">Real-time (terus-menerus; YOLO orang ikut jalan bila dicentang; ESP32 bisa panas/lag)</option>
                     <option value="0">Manual (tombol Jepret)</option>
                 </select>
             </label>
@@ -213,14 +214,54 @@
     const SIZE = 256;            // sama dengan resolusi model SVM di backend
     const YOLO_W = 320;          // ukuran kirim frame ke YOLO (4:3, ringan & cepat)
     const YOLO_H = 240;
+    // ===== TEKS SUARA (ubah kalimatnya di sini) =====
+    const SUARA_RAPI = "Rapi";
+    const SUARA_BERANTAKAN = "Berantakan. Tolong segera rapikan.";
+    // ===== REKAMAN SUARA (opsional) =====
+    // Kalau file mp3 ada di static/audio/, rekaman itu yang diputar. Kalau tidak ada, dipakai suara sistem + nada.
+    const KLIP_URL = { rapi: "/static/audio/rapi.mp3", berantakan: "/static/audio/berantakan.mp3" };
+    const klip = {};
+    const klipSiap = { rapi: false, berantakan: false };
+    for (const k of Object.keys(KLIP_URL)) {
+        const a = new Audio(KLIP_URL[k]);
+        a.preload = "auto";
+        a.addEventListener("canplaythrough", () => { klipSiap[k] = true; });
+        a.addEventListener("error", () => { klipSiap[k] = false; });
+        klip[k] = a;
+    }
+    function stopKlip() {
+        for (const k in klip) { try { klip[k].pause(); klip[k].currentTime = 0; } catch (e) { /* abaikan */ } }
+    }
+    function playKlip(state) {     // true = rekaman diputar; false = tidak tersedia -> pakai suara sistem
+        if (!klipSiap[state]) return false;
+        stopKlip();
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        const p = klip[state].play();
+        if (p && p.catch) p.catch(() => {});
+        return true;
+    }
+    function primeKlip() {         // dipanggil dari klik Mulai: "membuka kunci" pemutaran audio di browser
+        for (const k in klip) {
+            const a = klip[k];
+            try {
+                a.muted = true;
+                const p = a.play();
+                if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+                else { a.pause(); a.muted = false; }
+            } catch (e) { a.muted = false; }
+        }
+    }
+    const ESP32_REALTIME_VALUE = 1;      // nilai opsi "Real-time" di dropdown ESP32
+    const ESP32_REALTIME_GAP_MS = 150;  // jeda singkat antar foto saat Real-time (supaya ESP32 sempat bernapas)
     const SEND_MAX_SIDE = 1280;  // sisi terpanjang frame yang dikirim ke SVM (model dilatih dengan foto besar; 1280 px sudah ~ sama akuratnya dengan resolusi penuh)
     const MIN_INTERVAL_MS = 120; // jeda minimal antar frame mode non-YOLO
     const YOLO_CAM_INTERVAL_MS = 650;  // jeda pantau webcam saat aktif memantau orang
     const YOLO_CLEAR_WAIT_MS = 1200;   // debounce webcam: orang harus hilang >= 1.2 dtk sebelum jepret
-    const ESP32_PERSON_POLL_MS = 2500; // saat ADA orang di ESP32, cek agak cepat biar pas pergi langsung jepret
+    const ESP32_PERSON_POLL_MS = 1500; // saat ADA orang di ESP32, cek agak cepat biar pas pergi langsung jepret
     const ESP32_CLEAR_CONFIRM = 2;     // konfirmasi 2x cek kosong berturut-turut di ESP32 sebelum jepret SVM
     let SMOOTH_N = 5;          // rata-rata N prediksi terakhir biar tidak kedip-kedip
     let MIN_SAMPLES = 3;       // butuh minimal N prediksi sebelum status boleh berubah
+    let realtime = false;      // true = mode ESP32 Real-time (foto terus-menerus, SVM tiap foto, tanpa YOLO)
     let SPEAK_EACH = false;    // true = ucapkan hasil di SETIAP prediksi (mode YOLO/ESP32 yang prediksinya jarang)
 
     // ---- Deteksi gerakan (orang lewat / gatekeeper hemat CPU). ----
@@ -276,6 +317,7 @@
             audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
             if (audioCtx.state === "suspended") audioCtx.resume();
         } catch (e) { /* tanpa audio pun halaman tetap jalan */ }
+        primeKlip();
     }
 
     function beep(freq, startOffset, dur, type = "sine", vol = 0.25) {
@@ -293,13 +335,45 @@
         osc.stop(t + dur + 0.05);
     }
 
-    function speak(text) {
-        if (!("speechSynthesis" in window)) return;
-        window.speechSynthesis.cancel();
+    // Nada saja (tanpa suara bicara): cadangan kalau suara bicara tidak bisa jalan
+    function toneOnly(state) {
+        if (state === "berantakan") {
+            beep(880, 0, 0.18, "square", 0.2);
+            beep(660, 0.22, 0.18, "square", 0.2);
+            beep(880, 0.44, 0.18, "square", 0.2);
+        } else {
+            beep(660, 0, 0.15, "sine", 0.25);
+            beep(990, 0.17, 0.25, "sine", 0.25);
+        }
+    }
+
+    function pickVoice() {          // utamakan suara Indonesia yang terpasang di perangkat (jalan tanpa internet)
+        const vs = window.speechSynthesis.getVoices();
+        const id = vs.filter((v) => (v.lang || "").toLowerCase().startsWith("id"));
+        return id.find((v) => v.localService) || id[0] || null;
+    }
+
+    let speakToken = 0;
+    // state (opsional): kalau diberikan dan suara bicara gagal (mis. Wi-Fi ESP32 tanpa internet), diganti nada
+    function speak(text, state) {
+        if (!("speechSynthesis" in window)) { if (state) toneOnly(state); return; }
+        const synth = window.speechSynthesis;
+        const my = ++speakToken;
+        synth.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = "id-ID";
         u.rate = 1;
-        window.speechSynthesis.speak(u);
+        const v = pickVoice();
+        if (v) u.voice = v;
+        let started = false;
+        u.onstart = () => { started = true; };
+        u.onerror = (e) => {
+            if (my === speakToken && !started && state && e.error !== "interrupted" && e.error !== "canceled") toneOnly(state);
+        };
+        setTimeout(() => synth.speak(u), 60);          // jeda kecil setelah cancel (menghindari bug Chrome)
+        if (state) setTimeout(() => {                  // suara Google butuh internet: bila tak mulai dalam 1,5 dtk, pakai nada
+            if (my === speakToken && !started) { synth.cancel(); toneOnly(state); }
+        }, 1500);
     }
 
     function playAlert(state) {
@@ -309,11 +383,11 @@
             beep(880, 0, 0.18, "square", 0.2);
             beep(660, 0.22, 0.18, "square", 0.2);
             beep(880, 0.44, 0.18, "square", 0.2);
-            setTimeout(() => speak("Berantakan. Tolong segera rapikan."), 700);
+            setTimeout(() => { if (!playKlip("berantakan")) speak(SUARA_BERANTAKAN); }, 700);
         } else {
             beep(660, 0, 0.15, "sine", 0.25);
             beep(990, 0.17, 0.25, "sine", 0.25);
-            setTimeout(() => speak("Rapi"), 500);
+            setTimeout(() => { if (!playKlip("rapi")) speak(SUARA_RAPI); }, 500);
         }
     }
 
@@ -322,8 +396,9 @@
         if (!$("soundOn").checked) return;
         lastSoundAt = performance.now();
         stableState = state;                        // supaya handleSound tidak ikut membunyikan lagi
+        if (playKlip(state)) return;                // rekaman suara ada -> cukup itu
         if (!("speechSynthesis" in window)) { playAlert(state); return; }   // cadangan: nada saja
-        speak(state === "berantakan" ? "Berantakan. Tolong segera rapikan." : "Rapi");
+        speak(state === "berantakan" ? SUARA_BERANTAKAN : SUARA_RAPI, state);
     }
 
     function handleSound(state) {
@@ -524,10 +599,13 @@
         recent = [];
         espInterval = source === "esp32" ? parseInt($("espMode").value, 10) : 0;
         manual = source === "esp32" && espInterval === 0;
+        realtime = source === "esp32" && espInterval === ESP32_REALTIME_VALUE;
         const useYolo = $("yoloOn") && $("yoloOn").checked && !manual;
-        SMOOTH_N = (source === "esp32" || useYolo) ? 2 : 5;
-        MIN_SAMPLES = (source === "esp32" || useYolo) ? 1 : 3;
-        SPEAK_EACH = (source === "esp32" || useYolo);
+        const eventDriven = (source === "esp32" || useYolo) && !realtime;   // prediksi jarang (berbasis kejadian)
+        const rtYolo = realtime && useYolo;                                  // Real-time + YOLO orang
+        SMOOTH_N = eventDriven ? 2 : (rtYolo ? 3 : 5);
+        MIN_SAMPLES = eventDriven ? 1 : (rtYolo ? 2 : 3);
+        SPEAK_EACH = eventDriven;   // Real-time: pakai aturan suara lama (stabil dulu, ulang tiap 8 dtk) supaya tidak cerewet
         $("btnToggle").textContent = "■ Berhenti";
         $("btnToggle").classList.add("stop");
         // Langsung proses foto pertama saat Mulai tanpa menunggu jeda 5 detik dulu
@@ -540,6 +618,7 @@
         running = false;
         if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        stopKlip();
         if (wasMessy) setLed(false);
         stopStream();
         clearOverlay();
@@ -617,7 +696,33 @@
             if (manual || forceClassify) $("sub").textContent = "🧠 Foto diterima, sedang memprediksi...";
             if (!running) return;
 
-            if (src && useYolo) {
+            if (src && useYolo && realtime) {
+                // REAL-TIME + YOLO (ESP32): tiap foto dicek YOLO. SVM jalan di tiap foto HANYA bila tidak ada orang;
+                // kalau ada orang, klasifikasi ditahan (hasil terakhir tetap tampil) dan riwayat dibuang.
+                const data = await sendFrameToApi(src, true, "if_clear");
+                if (!running) return;
+                showError("");
+                if (data.has_person) {
+                    drawPersonBoxes(data.person_boxes);
+                    setState("orang");
+                    recent = [];                          // setelah orang pergi, nilai ulang dari awal
+                    const heldLabel = heldState ? NAME[heldState] : "belum ada";
+                    $("sub").textContent = `👤 ${data.person_count} orang terdeteksi — klasifikasi ditahan (terakhir: ${heldLabel})`;
+                } else {
+                    clearOverlay();
+                    if (data.classified) {
+                        hasBaseline = true;
+                        if (recent.length === 0) {         // baru selesai ada orang / baru mulai
+                            setState(heldState || "idle");
+                            $("sub").textContent = "Area kosong — menilai ulang...";
+                        }
+                        applySmoothing(data.p_berantakan);
+                    }
+                }
+                const totalMsRt = performance.now() - t0;
+                const svmTxtRt = data.classified ? ` • SVM: ${data.svm_ms.toFixed(0)} ms` : " • SVM: skip (ada orang)";
+                $("stats").textContent = `ESP32: ${capMs.toFixed(0)} ms • YOLO: ${data.yolo_ms.toFixed(0)} ms${svmTxtRt} • Total: ${totalMsRt.toFixed(0)} ms`;
+            } else if (src && useYolo) {
                 // Mode Trigger YOLO:
                 // - Webcam: gunakan motion lokal sebagai gatekeeper (0 request API saat ruangan diam)
                 // - ESP32 : standby sesuai interval hemat panas (default 5 dtk), plus deteksi selisih
@@ -647,8 +752,8 @@
                                 ? "if_clear"
                                 : "never";
                         }
-                    } else if (source === "esp32" && changedNow) {
-                        // Orang lewat cepat di sela jeda standby ESP32 namun kondisi area berubah -> cek SVM jika aman
+                    } else if (source === "esp32") {
+                        // ESP32 berkala: tiap siklus YOLO cek orang dulu; kalau kosong, SVM ikut jalan
                         classifyMode = "if_clear";
                     } else if (scenePending && !recentlyMoving) {
                         // Webcam: adegan sudah berubah lalu DIAM -> klasifikasi ulang (server tetap skip kalau ada orang)
@@ -700,6 +805,8 @@
                                 $("sub").textContent = "📸 Terdeteksi perubahan area — otomatis dicek ulang!";
                             } else if (wasSceneChange) {
                                 $("sub").textContent = "📸 Adegan berubah lalu diam — otomatis dicek ulang!";
+                            } else if (source === "esp32") {
+                                $("sub").textContent = "✅ Area kosong — dinilai ulang (YOLO + SVM)";
                             }
                         } else {
                             setState(heldState || "idle");
@@ -764,7 +871,7 @@
         if (running && !manual) {
             let gap = MIN_INTERVAL_MS;
             if (source === "esp32") {
-                gap = (useYolo && personSeen) ? Math.min(espInterval, ESP32_PERSON_POLL_MS) : espInterval;
+                gap = realtime ? ESP32_REALTIME_GAP_MS : ((useYolo && personSeen) ? Math.min(espInterval, ESP32_PERSON_POLL_MS) : espInterval);
             } else if (useYolo) {
                 gap = YOLO_CAM_INTERVAL_MS;
             }

@@ -51,7 +51,8 @@ VALID_EXTENSIONS = (".jpg", ".jpeg", ".png")
 # --- ESP32-CAM (opsional) -------------------------------------------------------
 # Mode ini mengambil foto dari ESP32-CAM lewat backend (menghindari CORS). ESP32 hanya
 # terjangkau dari laptop yang satu Wi-Fi dengannya, jadi mode ini hanya aktif kalau app
-# dijalankan lokal. Di dalam Docker (server publik) otomatis MATI, kecuali ESP32_PROXY=1.
+# dijalankan lokal. Di dalam Docker (server publik) otomatis MATI, kecuali ESP32_PROXY=1
+# (di server, ESP32 dijangkau lewat link tunnel, lihat ESP32_TUNNEL_HOSTS).
 ESP32_DEFAULT_URL = os.environ.get("ESP32_URL", "http://192.168.4.1")
 ESP32_PROXY = os.environ.get("ESP32_PROXY", "0" if os.path.exists("/.dockerenv") else "1") == "1"
 ESP32_MAX_BYTES = 5 * 1024 * 1024
@@ -383,23 +384,45 @@ def index():
     )
 
 
+# Domain tunnel yang boleh dipakai sebagai alamat ESP32 (pisahkan dengan koma).
+# Dipakai saat app jalan di server publik dan ESP32 dijangkau lewat link tunnel dari laptop.
+ESP32_TUNNEL_HOSTS = tuple(
+    h.strip().lower()
+    for h in os.environ.get("ESP32_TUNNEL_HOSTS", "trycloudflare.com").split(",")
+    if h.strip()
+)
+
+
 def _esp32_base(raw):
-    """Validasi alamat ESP32: hanya http ke IP lokal/privat atau *.local (cegah SSRF ke internet)."""
+    """Validasi alamat ESP32: http ke IP lokal/*.local, ATAU https ke domain tunnel yang diizinkan."""
     raw = (raw or ESP32_DEFAULT_URL).strip().rstrip("/")
     if "://" not in raw:
         raw = "http://" + raw
     parsed = urllib.parse.urlparse(raw)
-    host = parsed.hostname
-    if parsed.scheme != "http" or not host:
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
         raise ValueError("Alamat ESP32 tidak valid (contoh: http://192.168.4.1)")
-    ok = host.lower().endswith(".local")
+
+    # Jalur tunnel: wajib https dan domainnya persis/subdomain dari daftar yang diizinkan
+    if any(host == h or host.endswith("." + h) for h in ESP32_TUNNEL_HOSTS):
+        if parsed.scheme != "https":
+            raise ValueError("Link tunnel harus diawali https://")
+        return f"https://{parsed.netloc}"
+
+    # Jalur lokal: hanya http ke IP privat atau *.local
+    if parsed.scheme != "http":
+        raise ValueError("Alamat lokal ESP32 harus diawali http:// (contoh: http://192.168.4.1)")
+    ok = host.endswith(".local")
     if not ok:
         try:
             ok = ipaddress.ip_address(host).is_private
         except ValueError:
             ok = False
     if not ok:
-        raise ValueError("Alamat ESP32 harus IP lokal (mis. 192.168.4.1) atau berakhiran .local")
+        raise ValueError(
+            "Alamat ESP32 harus IP lokal (mis. 192.168.4.1), berakhiran .local, "
+            "atau link tunnel yang diizinkan (https://xxxx.trycloudflare.com)"
+        )
     return f"http://{parsed.netloc}"
 
 

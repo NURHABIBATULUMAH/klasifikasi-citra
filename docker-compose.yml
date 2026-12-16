@@ -6,11 +6,15 @@ services:
     image: klasifikasi-citra:latest
     restart: unless-stopped
     ports:
-      # Single port 5000 di dalam container, dipetakan ke port 8005 di host server
+      # Port 5000 di dalam container, dipetakan ke port 8084 di host server
       - "8084:5000"
     environment:
       - PYTHONUNBUFFERED=1
       - FLASK_ENV=production
       - PORT=5000
+      # Menyalakan dropdown "Sumber: ESP32-CAM" di halaman /live pada server.
+      # Di server, ESP32 dijangkau lewat link tunnel (https://xxxx.trycloudflare.com)
+      # yang dibuat dengan esp32_tunnel.py di laptop.
+      - ESP32_PROXY=1
     stdin_open: true
     tty: true
